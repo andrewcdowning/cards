@@ -243,3 +243,34 @@ test("the account panel shows who is signed in", async () => {
   await page.click("#acct summary");
   await page.waitForFunction(() => document.querySelector("#acct-who")?.innerText.trim().length > 0);
 });
+
+test("a due reminder raises an alert toast while the page is open", async () => {
+  await api("/api/notes", { method: "POST", body: JSON.stringify({ body: "stand up and stretch", remind_at: Math.floor(Date.now() / 1000) - 60 }) });
+  await open();
+  await page.waitForFunction(() => document.querySelector("#toasts .toast")?.innerText.includes("stand up and stretch"));
+  await clickText("#toasts .toast button", "OK");
+  await page.waitForFunction(() => !document.querySelector("#toasts .toast"));
+});
+
+test("a picture can be attached to a new card and opened full size", async () => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=", "base64");
+  const file = `${process.env.TMPDIR || "/tmp"}/chuck-e2e-${process.pid}.png`;
+  fs.writeFileSync(file, png);
+  try {
+    await open();
+    const input = await page.$("input[type=file]");
+    await input.uploadFile(file);
+    await page.waitForSelector("#tray *");
+    await page.click("#composer textarea");
+    await page.type("#composer textarea", "with a picture");
+    await page.waitForFunction(() => !/Still preparing/.test(document.querySelector("#composer .err")?.textContent || ""));
+    await page.click("#composer .btn.primary");
+    await page.waitForSelector("#out > .note .media img", { timeout: 15000 });
+    await page.click("#out > .note .media img");
+    await page.waitForSelector(".lightbox");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".lightbox"));
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+});

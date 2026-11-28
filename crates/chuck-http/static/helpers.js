@@ -1,43 +1,50 @@
 // Small helpers: DOM building, API calls, dates, checklists, reminder time parsing.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
 
-const $ = id => document.getElementById(id);
-const PAGE = 50;
-let filter = "";            // "" | tag name | "@reminders"
-let view = new URLSearchParams(location.search).get("view") || localStorage.getItem("chuck-view") || "feed";
-let boardLayout = new URLSearchParams(location.search).get("layout") || localStorage.getItem("chuck-layout") || "cols";
-let mode = "note";
-let cursor = null;   // the `next` cursor of the last page loaded; null when there is no more
+export const $ = id => document.getElementById(id);
+export const PAGE = 50;
+// State shared by every module. Modules cannot assign to what they import, so the values that change live here.
+export const S = {
+  filter: "",             // "" | tag name | "@reminders"
+  view: new URLSearchParams(location.search).get("view") || localStorage.getItem("chuck-view") || "feed",
+  boardLayout: new URLSearchParams(location.search).get("layout") || localStorage.getItem("chuck-layout") || "cols",
+  mode: "note",           // composer type: note | todo | reminder
+  cursor: null,           // the `next` cursor of the last page loaded; null when there is no more
+  pendingMedia: [],       // images attached in the composer, waiting for Save: { name, status, prepared, url, error }
+  picker: null,           // the hidden file input behind "Attach" and #photo
+  composerRecorder: null, // the composer's recorder panel; kept across type switches so a recording survives
+  pendingReminders: [],   // reminders shown in the sidebar count and checked by the alert timer
+};
 
 /* ---------- helpers ---------- */
 const PALETTE = ["#0ea5e9","#22c55e","#f59e0b","#ef4444","#f43f5e","#14b8a6","#f97316","#06b6d4","#84cc16","#d946ef","#94a3b8","#FB7185","#FDBA74","#A3E635","#C4B5FD"];
 function accent(t) { let h = 5381; for (const c of t) h = ((h << 5) + h + c.codePointAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; }
-function paint(node, t) { node.style.setProperty("--accent", accent(t)); node.style.setProperty("--accent-ink", "#111"); }
+export function paint(node, t) { node.style.setProperty("--accent", accent(t)); node.style.setProperty("--accent-ink", "#111"); }
 
-async function api(path, opts) {
+export async function api(path, opts) {
   const r = await fetch(path, { headers: { "content-type": "application/json" }, ...opts });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
   return r.status === 204 ? null : r.json();
 }
 // DOM is built with textContent only; note bodies are never injected as HTML.
-function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); kids.forEach(k => e.append(k)); return e; }
-const put = (n, patch) => api("/api/notes/" + n.id, { method: "PUT", body: JSON.stringify({ body: n.body, ...patch }) });
+export function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); kids.forEach(k => e.append(k)); return e; }
+export const put = (n, patch) => api("/api/notes/" + n.id, { method: "PUT", body: JSON.stringify({ body: n.body, ...patch }) });
 
-const pad = x => String(x).padStart(2, "0");
+export const pad = x => String(x).padStart(2, "0");
 const toLocalInput = sec => { const d = new Date(sec * 1000); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const fromLocalInput = v => v ? Math.floor(new Date(v).getTime() / 1000) : 0;
-const toDateInput = sec => toLocalInput(sec).slice(0, 10);
-const fromDateInput = v => v ? Math.floor(new Date(v + "T23:59:59").getTime() / 1000) : 0; // due at the end of that local day
-const fmtDue = sec => {
+export const toDateInput = sec => toLocalInput(sec).slice(0, 10);
+export const fromDateInput = v => v ? Math.floor(new Date(v + "T23:59:59").getTime() / 1000) : 0; // due at the end of that local day
+export const fmtDue = sec => {
   const d = new Date(sec * 1000);
   return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 };
-const fmtWhen = sec => new Date(sec * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const fmtWhen = sec => new Date(sec * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /* ---------- checklist parsing ---------- */
-const ITEM = /^(\s*[-*]\s+\[)([ xX])(\]\s?)(.*)$/;
-const isList = body => body.split("\n").some(l => ITEM.test(l));
-function listStats(body) {
+export const ITEM = /^(\s*[-*]\s+\[)([ xX])(\]\s?)(.*)$/;
+export const isList = body => body.split("\n").some(l => ITEM.test(l));
+export function listStats(body) {
   let total = 0, done = 0;
   body.split("\n").forEach(l => { const m = ITEM.exec(l); if (m) { total++; if (m[2] !== " ") done++; } });
   return { total, done };
@@ -45,7 +52,7 @@ function listStats(body) {
 
 /* ---------- reminder time parsing and recurrence ---------- */
 const DAYS = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
-function nextOccurrence(atSec, repeat, nowMs = Date.now()) {
+export function nextOccurrence(atSec, repeat, nowMs = Date.now()) {
   const d = new Date(atSec * 1000);
   for (let i = 0; i < 4000 && d.getTime() <= nowMs; i++) {
     if (repeat === "daily") d.setDate(d.getDate() + 1);
@@ -57,7 +64,7 @@ function nextOccurrence(atSec, repeat, nowMs = Date.now()) {
   return Math.floor(d.getTime() / 1000);
 }
 // Understands: "in 30 minutes", "at 3pm", "tomorrow at 9am", "friday 2:30pm", "every monday at 8am", "every day", "daily".
-function parseWhen(text) {
+export function parseWhen(text) {
   const t = text.toLowerCase(), now = new Date();
   const rel = /\bin\s+(\d+)\s*(min|mins|minutes?|hours?|hrs?|days?|weeks?)\b/.exec(t);
   if (rel) {
@@ -98,7 +105,7 @@ function parseWhen(text) {
 }
 
 /* ---------- reminder field group (used by composer and editor) ---------- */
-function whenFields(note) {
+export function whenFields(note) {
   const when = el("input", { type: "datetime-local", title: "Remind at" });
   const rep = el("select", { title: "Repeat" });
   [["", "No repeat"], ["daily", "Daily"], ["weekdays", "Weekdays"], ["weekly", "Weekly"], ["monthly", "Monthly"]]
@@ -111,3 +118,5 @@ function whenFields(note) {
   return { node, value: () => ({ remind_at: fromLocalInput(when.value), repeat: rep.value }), has: () => !!when.value, setFrom: p => { when.value = toLocalInput(p.at); rep.value = p.repeat; } };
 }
 
+
+export function mark(groupId, attr, val) { document.querySelectorAll(`#${groupId} button`).forEach(b => b.classList.toggle("on", b.dataset[attr] === val)); }

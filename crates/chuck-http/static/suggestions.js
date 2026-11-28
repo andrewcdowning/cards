@@ -1,5 +1,6 @@
 // Tag suggestions while typing.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, api, el, paint } from "./helpers.js";
 
 /* ---------- tag suggestions ----------
    The server returns calibrated confidences. Accepting (click) or dismissing (x) a suggestion is logged and
@@ -14,7 +15,7 @@ function noSuggestionHint(res) {
   if (res.suggestions.length) return "No other tag suggestions.";
   return `No matching tags from your ${notes}.` + (res.calibrated ? "" : ` Suggestions get more reliable after about ${res.calibrate_at}.`);
 }
-function attachSuggest(fields, target, box) {
+export function attachSuggest(fields, target, box) {
   let timer, seq = 0;
   const dismissed = new Set();
   const run = async () => {

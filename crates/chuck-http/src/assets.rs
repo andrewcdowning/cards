@@ -1,10 +1,12 @@
 //! The page and the files it loads. Served without signing in, like the page itself: they hold no data, and the API calls the
 //! scripts make are authenticated one by one.
 //!
-//! The page is `index.html` plus one stylesheet and several scripts under `/assets/`. The scripts are plain (not modules) and
-//! are loaded in the order `index.html` lists them, so they share one global scope, as the single script they were cut from
-//! did. Each file starts with a line saying what it holds. To add a file, put it in `static/`, list it here and in
-//! `index.html`; the tests below fail if the two disagree.
+//! The page is `index.html`, one stylesheet and a set of ES modules under `/assets/`. `index.html` loads only `app.js`
+//! (`<script type="module">`); every other module is reached through `import`, so the browser works out the load order
+//! and each file lists what it needs. Values that change at run time live in `S` (helpers.js), because a module cannot
+//! assign to something it imports. Each file starts with a line saying what it holds. To add a module, put it in
+//! `static/`, list it below and import it from the module that uses it; the tests below fail if a file is unreachable,
+//! an import names a file that is not served, or an import names something the file does not export.
 
 pub struct Asset {
     pub name: &'static str,
@@ -40,22 +42,81 @@ pub fn find(name: &str) -> Option<&'static Asset> {
 mod tests {
     use super::*;
 
-    /// The `/assets/...` files the page asks for, in the order it asks.
+    /// The `/assets/...` files named in index.html, in order.
     fn referenced() -> Vec<String> {
         INDEX.split("/assets/").skip(1).map(|r| r.split('"').next().unwrap().to_string()).collect()
     }
 
+    /// Each `import { a, b } from "./x.js";` in a module: (names, file).
+    fn imports(body: &str) -> Vec<(Vec<String>, String)> {
+        body.lines()
+            .filter(|l| l.starts_with("import "))
+            .map(|l| {
+                let names = l.split('{').nth(1).and_then(|r| r.split('}').next()).unwrap_or("");
+                let file = l.split("from \"./").nth(1).and_then(|r| r.split('"').next()).unwrap_or_else(|| panic!("odd import: {l}"));
+                (names.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect(), file.to_string())
+            })
+            .collect()
+    }
+
+    fn exports(body: &str, name: &str) -> bool {
+        ["function", "async function", "const", "let", "class"].iter().any(|k| {
+            body.lines().any(|l| {
+                l.strip_prefix("export ").and_then(|r| r.strip_prefix(k)).map_or(false, |r| {
+                    let r = r.trim_start();
+                    r.starts_with(name) && !r[name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+                })
+            })
+        })
+    }
+
     #[test]
-    fn the_page_asks_for_exactly_the_files_there_are() {
-        let asked = referenced();
-        let mut have: Vec<&str> = ASSETS.iter().map(|a| a.name).collect();
-        let mut want: Vec<&str> = asked.iter().map(String::as_str).collect();
+    fn the_page_loads_the_stylesheet_and_one_module_and_every_file_is_reachable() {
+        assert_eq!(referenced(), vec!["app.css", "app.js"]);
+        assert!(INDEX.contains("<script type=\"module\" src=\"/assets/app.js\"></script>"));
+        // walk the imports from app.js
+        let mut seen: Vec<&str> = Vec::new();
+        let mut todo = vec!["app.js"];
+        while let Some(f) = todo.pop() {
+            if seen.contains(&f) {
+                continue;
+            }
+            seen.push(f);
+            let a = find(f).unwrap_or_else(|| panic!("{f} is imported but not served"));
+            for (_, dep) in imports(a.body) {
+                todo.push(ASSETS.iter().find(|x| x.name == dep).unwrap_or_else(|| panic!("{f} imports {dep}, which is not served")).name);
+            }
+        }
+        let mut have: Vec<&str> = ASSETS.iter().filter(|a| a.name.ends_with(".js")).map(|a| a.name).collect();
+        seen.sort();
         have.sort();
-        want.sort();
-        assert_eq!(want, have, "index.html and assets.rs disagree");
-        assert!(asked.windows(2).all(|w| w[0] != w[1]), "a file is listed twice");
-        assert_eq!(asked[0], "app.css");
-        assert_eq!(asked.last().map(String::as_str), Some("app.js"), "start-up code runs last");
+        assert_eq!(seen, have, "a served script is not reachable from app.js");
+    }
+
+    #[test]
+    fn every_import_names_something_the_file_exports() {
+        for a in ASSETS.iter().filter(|a| a.name.ends_with(".js")) {
+            for (names, dep) in imports(a.body) {
+                let target = find(&dep).unwrap_or_else(|| panic!("{} imports {dep}, which is not served", a.name));
+                for n in names {
+                    assert!(exports(target.body, &n), "{} imports {n} from {dep}, which does not export it", a.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn modules_do_not_assign_to_what_they_import() {
+        // `import { x }` then `x = ...` throws at run time; shared values that change belong in S.
+        for a in ASSETS.iter().filter(|a| a.name.ends_with(".js")) {
+            for (names, _) in imports(a.body) {
+                for n in names {
+                    for pat in [format!("\n{n} = "), format!(" {n} = "), format!("({n} = ")] {
+                        assert!(!a.body.contains(&pat), "{} assigns to the import {n}", a.name);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,5 +1,8 @@
 // Audio: the player and the recorder.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, S, el } from "./helpers.js";
+import { MEDIA_ACCEPT, addPending, fmtDur, hasFiles, lightbox, looksLikeMedia, mediaUrl } from "./media.js";
+import { say } from "./moving.js";
 
 /* ---------- audio ----------
    A minimal player over a hidden <audio>: play/pause, a seek bar, elapsed and total time, and speed. Only one
@@ -36,12 +39,12 @@ function audioPlayer(src, durationMs) {
 }
 
 const MAX_RECORDING_MS = 10 * 60 * 1000;
-const liveRecorders = new Set();
+export const liveRecorders = new Set();
 function recordingType() {
   for (const t of ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", "audio/webm"]) if (window.MediaRecorder?.isTypeSupported?.(t)) return t;
   return "";
 }
-function recorderEl({ onAttach, onClose, autostart }) {
+export function recorderEl({ onAttach, onClose, autostart }) {
   const box = el("div", { className: "recorder" });
   let stream, rec, chunks, started, timer, raf, actx, blob, durMs, url;
   const release = () => {
@@ -139,7 +142,7 @@ function recorderEl({ onAttach, onClose, autostart }) {
 
 // Pictures in a card: one image keeps its proportions (space reserved before it loads, never upscaled, height
 // capped); two sit side by side; three or more form a grid, with "+N" when there are more than four.
-function mediaEl(n, compact) {
+export function mediaEl(n, compact) {
   const pics = imageEl(n, compact);
   const clips = n.attachments.filter(a => a.mime.startsWith("audio/")).map(a => el("div", { className: "audio" },
     ...(a.name && !/^Voice note /.test(a.name) ? [el("div", { className: "aname", textContent: a.name, title: a.name })] : []),
@@ -168,10 +171,10 @@ function imageEl(n, compact) {
   return grid;
 }
 
-function setupMedia() {
-  picker = el("input", { type: "file", multiple: true, accept: MEDIA_ACCEPT, hidden: true });
-  picker.addEventListener("change", () => { addPending([...picker.files]); picker.value = ""; });
-  document.body.append(picker);
+export function setupMedia() {
+  S.picker = el("input", { type: "file", multiple: true, accept: MEDIA_ACCEPT, hidden: true });
+  S.picker.addEventListener("change", () => { addPending([...S.picker.files]); S.picker.value = ""; });
+  document.body.append(S.picker);
   const comp = $("composer");
   comp.addEventListener("dragover", e => { if (hasFiles(e)) { e.preventDefault(); comp.classList.add("drop-on"); } });
   comp.addEventListener("dragleave", e => { if (!comp.contains(e.relatedTarget)) comp.classList.remove("drop-on"); });

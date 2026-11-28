@@ -1,8 +1,13 @@
 // The composer: the form for a new card, its due date and reminder fields.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, S, api, el, fromDateInput, mark, pad, parseWhen, toDateInput, whenFields } from "./helpers.js";
+import { renderTray, uploadImage } from "./media.js";
+import { recorderEl } from "./audio.js";
+import { attachSuggest } from "./suggestions.js";
+import { pick, refresh } from "./feed.js";
 
 /* ---------- due date field (todo cards) ---------- */
-function dueFields(note) {
+export function dueFields(note) {
   const d = el("input", { type: "date", title: "Due date" });
   if (note && note.due_at) d.value = toDateInput(note.due_at);
   const set = days => { const x = new Date(); x.setDate(x.getDate() + days); d.value = `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
@@ -17,7 +22,7 @@ function dueFields(note) {
    space and the composer switches to that type (the token is removed and your text is kept). */
 const TYPE_TOKEN = /(^|\s)#(todo|reminder|note)(?=\s)/i;
 const TYPE_TOKEN_END = /(^|\s)#(todo|reminder|note)\s*$/i;
-let composerText = () => "";   // merged text of the active composer, carried across a type switch
+export let composerText = () => "";   // merged text of the active composer, carried across a type switch
 
 function stripToken(text, re) {
   const m = re.exec(text);
@@ -27,8 +32,8 @@ function stripToken(text, re) {
   return { type: m[2].toLowerCase(), text: rest };
 }
 
-function switchType(type, text) {
-  mode = type;
+export function switchType(type, text) {
+  S.mode = type;
   mark("modes", "m", type);
   if (type === "todo") {
     // One line becomes the first item; several lines make the first one the title.
@@ -40,23 +45,23 @@ function switchType(type, text) {
 }
 
 function openComposerRecorder(autostart) {
-  if (!composerRecorder) {
-    composerRecorder = recorderEl({
-      onAttach: p => { pendingMedia.push({ name: p.name, status: "ready", prepared: p, audio: true }); renderTray(); },
-      onClose: () => { composerRecorder = null; },
+  if (!S.composerRecorder) {
+    S.composerRecorder = recorderEl({
+      onAttach: p => { S.pendingMedia.push({ name: p.name, status: "ready", prepared: p, audio: true }); renderTray(); },
+      onClose: () => { S.composerRecorder = null; },
       autostart,
     });
-    $("tray").before(composerRecorder);
+    $("tray").before(S.composerRecorder);
   }
-  composerRecorder.querySelector("button")?.focus();
+  S.composerRecorder.querySelector("button")?.focus();
 }
 
-function renderComposer(carry = {}) {
+export function renderComposer(carry = {}) {
   const box = $("composer");
   const msg = el("div", { className: "err" });
   const sugg = el("div", { className: "sugg" });
   let ta, title, items, extra, due, fields, kids;
-  if (mode === "todo") {
+  if (S.mode === "todo") {
     title = el("input", { placeholder: "Title (optional), e.g. Groceries #home", value: carry.title || "" });
     items = el("textarea", { placeholder: "One item per line", value: carry.items || "" });
     due = dueFields();
@@ -64,12 +69,12 @@ function renderComposer(carry = {}) {
     kids = [title, el("div", { style: "height:8px" }), items, due.node];
     composerText = () => [title.value, items.value].filter(v => v.trim()).join("\n");
   } else {
-    ta = el("textarea", { value: carry.text || "", placeholder: mode === "reminder"
+    ta = el("textarea", { value: carry.text || "", placeholder: S.mode === "reminder"
       ? "e.g. remind me at 3pm to call Bob, or every Monday at 8am standup. Or pick a time below."
       : "Capture something. Use #tags. #todo or #reminder changes the card type, #photo attaches pictures, #voice records. Drop or paste files here. Ctrl/Cmd+Enter to save." });
     fields = [ta];
     kids = [ta];
-    if (mode === "reminder") {
+    if (S.mode === "reminder") {
       extra = whenFields();
       kids.push(extra.node, el("div", { className: "hint", textContent: "Reminders alert while Chuck is open in a browser tab." }));
     }
@@ -83,7 +88,7 @@ function renderComposer(carry = {}) {
     }
     if (/(^|\s)#photo(?=\s)/i.test(f.value)) {
       f.value = f.value.replace(/(^|\s)#photo\s/i, "$1");
-      picker.click();
+      S.picker.click();
     }
     const r = stripToken(composerText(), TYPE_TOKEN);
     if (r) switchType(r.type, r.text);
@@ -95,7 +100,7 @@ function renderComposer(carry = {}) {
     const r = stripToken(composerText(), TYPE_TOKEN_END);
     if (r) { switchType(r.type, r.text); return; }
     let body, patch = {};
-    if (mode === "todo") {
+    if (S.mode === "todo") {
       const lines = items.value.split("\n").map(l => l.trim()).filter(Boolean);
       if (!lines.length) { msg.textContent = "Add at least one item."; return; }
       body = [title.value.trim(), ...lines.map(l => "- [ ] " + l.replace(/^[-*]\s*(\[[ xX]\]\s*)?/, ""))].filter(Boolean).join("\n");
@@ -103,11 +108,11 @@ function renderComposer(carry = {}) {
       if (d) patch.due_at = d;
     } else {
       body = ta.value.trim();
-      if (!body && !pendingMedia.some(x => x.status === "ready")) return;
-      if (composerRecorder && composerRecorder.querySelector(".recdot")) { msg.textContent = "Stop the recording first."; return; }
+      if (!body && !S.pendingMedia.some(x => x.status === "ready")) return;
+      if (S.composerRecorder && S.composerRecorder.querySelector(".recdot")) { msg.textContent = "Stop the recording first."; return; }
     }
-    if (pendingMedia.some(x => x.status === "preparing")) { msg.textContent = "Still preparing images…"; return; }
-    if (mode === "reminder") {
+    if (S.pendingMedia.some(x => x.status === "preparing")) { msg.textContent = "Still preparing images…"; return; }
+    if (S.mode === "reminder") {
       let v = extra.value();
       if (!v.remind_at) {
         const p = parseWhen(body);
@@ -116,7 +121,7 @@ function renderComposer(carry = {}) {
       }
       patch = { ...patch, ...v };
     }
-    const ready = pendingMedia.filter(x => x.status === "ready");
+    const ready = S.pendingMedia.filter(x => x.status === "ready");
     let card;
     try { card = await api("/api/notes" + (ready.length ? "?media=true" : ""), { method: "POST", body: JSON.stringify({ body, ...patch }) }); }
     catch (e) { msg.textContent = e.message; return; }
@@ -126,16 +131,16 @@ function renderComposer(carry = {}) {
       catch (e) { failed.push(`${it.name}: ${e.message}`); }
     }
     if (ready.length && failed.length === ready.length && !body) await api("/api/notes/" + card.id, { method: "DELETE" }).catch(() => {});
-    pendingMedia.forEach(x => x.url && URL.revokeObjectURL(x.url));
-    pendingMedia = [];
+    S.pendingMedia.forEach(x => x.url && URL.revokeObjectURL(x.url));
+    S.pendingMedia = [];
     renderComposer();
     if (failed.length) $("composer").querySelector(".err").textContent = "Not attached: " + failed.join("; ");
     refresh();
   };
   fields.forEach(f => f.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save(); }));
-  const attach = el("button", { className: "btn", type: "button", textContent: "Attach", title: "Attach pictures or audio (or drop or paste them here)", onclick: () => picker.click() });
+  const attach = el("button", { className: "btn", type: "button", textContent: "Attach", title: "Attach pictures or audio (or drop or paste them here)", onclick: () => S.picker.click() });
   const record = el("button", { className: "btn", type: "button", textContent: "Record", title: "Record a voice note (or type #voice)", onclick: () => openComposerRecorder(false) });
-  box.replaceChildren(...kids, ...(composerRecorder ? [composerRecorder] : []), el("div", { className: "tray", id: "tray" }), sugg,
+  box.replaceChildren(...kids, ...(S.composerRecorder ? [S.composerRecorder] : []), el("div", { className: "tray", id: "tray" }), sugg,
     el("div", { className: "row" }, el("button", { className: "btn primary", textContent: "Save", onclick: save }), attach, record, msg));
   renderTray();
 }

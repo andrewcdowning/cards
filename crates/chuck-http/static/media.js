@@ -1,23 +1,22 @@
 // Pictures: preparing, uploading and showing them.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, S, api, el } from "./helpers.js";
+import { refresh } from "./feed.js";
 
 /* ---------- media ----------
    Photos are redrawn on a canvas before upload: that applies the camera's rotation, caps the size, makes a small
    preview, and drops all metadata (GPS location included). The server strips metadata again and checks every file.
    GIFs are kept as they are so animation survives. */
-const MEDIA_ACCEPT = "image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif," +
+export const MEDIA_ACCEPT = "image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif," +
   "audio/webm,audio/ogg,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav,.m4a,.mp3,.ogg,.oga,.opus,.wav,.weba";
 const MAX_SIDE = 2560, THUMB_SIDE = 640;
-let pendingMedia = [];   // images attached in the composer, waiting for Save: { name, status, prepared, url, error }
-let picker;              // the hidden file input behind "Attach" and #photo
-let composerRecorder = null;   // the composer's recorder panel; kept across type switches so a recording survives
 
 const isHeic = f => /image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name);
 const looksLikeImage = f => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|avif|hei[cf])$/i.test(f.name);
 const looksLikeAudio = f => /^audio\//.test(f.type) || /\.(m4a|mp3|ogg|oga|opus|wav|weba)$/i.test(f.name);
-const looksLikeMedia = f => looksLikeImage(f) || looksLikeAudio(f);
-const fmtDur = ms => { const t = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
-const hasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+export const looksLikeMedia = f => looksLikeImage(f) || looksLikeAudio(f);
+export const fmtDur = ms => { const t = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+export const hasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
 // Encoding never waits forever: some browsers stall instead of failing on a format they cannot write.
 const canvasBlob = (c, type, q) => Promise.race([
   new Promise(res => c.toBlob(res, type, q)),
@@ -106,7 +105,7 @@ async function prepareMedia(file) {
   return { full: file, thumb: null, name: file.name, audio: true, duration_ms: await audioDuration(file) };
 }
 
-async function uploadImage(noteId, p, onProgress) {
+export async function uploadImage(noteId, p, onProgress) {
   const dur = p.duration_ms ? `&duration_ms=${p.duration_ms}` : "";
   const a = await sendBlob("POST", `/api/notes/${noteId}/attachments?name=${encodeURIComponent(p.name)}${dur}`, p.full, onProgress);
   // Without a preview the card simply shows the full image, so a failed preview is not an error.
@@ -114,10 +113,10 @@ async function uploadImage(noteId, p, onProgress) {
   return a;
 }
 
-function addPending(files) {
+export function addPending(files) {
   for (const f of files) {
     const item = { name: f.name, status: "preparing" };
-    pendingMedia.push(item);
+    S.pendingMedia.push(item);
     prepareMedia(f)
       .then(p => { item.prepared = p; item.audio = !!p.audio; item.url = p.audio ? null : URL.createObjectURL(p.thumb || p.full); item.status = "ready"; })
       .catch(e => { item.status = "error"; item.error = e.message; })
@@ -128,14 +127,14 @@ function addPending(files) {
 
 function dropPending(item) {
   if (item.url) URL.revokeObjectURL(item.url);
-  pendingMedia = pendingMedia.filter(x => x !== item);
+  S.pendingMedia = S.pendingMedia.filter(x => x !== item);
   renderTray();
 }
 
-function renderTray() {
+export function renderTray() {
   const tray = $("tray");
   if (!tray) return;
-  tray.replaceChildren(...pendingMedia.map(it => {
+  tray.replaceChildren(...S.pendingMedia.map(it => {
     const x = el("button", { className: "x", type: "button", textContent: "×", title: "Remove", onclick: () => dropPending(it) });
     if (it.status === "error") return el("div", { className: "tile error", textContent: it.error }, x);
     const tile = el("div", { className: "tile" + (it.audio ? " audio" : ""), title: it.name });
@@ -148,7 +147,7 @@ function renderTray() {
 }
 
 // Uploads images straight onto an existing card (drop on the card).
-async function addToCard(n, files, card) {
+export async function addToCard(n, files, card) {
   const note = el("div", { className: "upnote", textContent: "Preparing…" });
   card.querySelector(".content").prepend(note);
   const errors = [];
@@ -165,9 +164,9 @@ async function addToCard(n, files, card) {
 }
 
 // Every picture URL carries the attachment's version: a new picture never reuses a cached URL.
-const mediaUrl = (a, small) => `/api/media/${a.id}?v=${a.v}` + (small && a.has_thumb ? "&thumb=true" : "");
+export const mediaUrl = (a, small) => `/api/media/${a.id}?v=${a.v}` + (small && a.has_thumb ? "&thumb=true" : "");
 
-function lightbox(imgs, start) {
+export function lightbox(imgs, start) {
   let i = start;
   const pic = el("img", { alt: "" });
   const cap = el("div", { className: "cap" });

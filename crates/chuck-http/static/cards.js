@@ -1,11 +1,18 @@
 // Cards: the renderer for every kind of card, and the Markdown renderer.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, ITEM, S, api, el, fmtDue, fmtWhen, isList, listStats, nextOccurrence, paint, put, whenFields } from "./helpers.js";
+import { addToCard, fmtDur, hasFiles, mediaUrl, uploadImage } from "./media.js";
+import { mediaEl, recorderEl } from "./audio.js";
+import { dueFields } from "./composer.js";
+import { attachSuggest } from "./suggestions.js";
+import { keyMoveCard, startCardDrag } from "./moving.js";
+import { loadFilters, pick, refresh } from "./feed.js";
 
 /* ---------- cards ----------
    Everything on the feed or board is a card with a `kind`. Notes, todos and reminders share one renderer
    (`noteEl`); a new card type can register its own renderer here. Layouts only place cards. */
 const CARD_RENDERERS = {};
-function cardEl(card, compact) { return (CARD_RENDERERS[card.kind] || noteEl)(card, compact); }
+export function cardEl(card, compact) { return (CARD_RENDERERS[card.kind] || noteEl)(card, compact); }
 
 /* ---------- note card ---------- */
 /* ---------- Markdown ----------
@@ -135,7 +142,7 @@ function reminderChip(n, card) {
 }
 
 // Finish a reminder: repeating ones move to the next occurrence, one-offs are marked done.
-function completeReminder(n) {
+export function completeReminder(n) {
   return n.repeat ? put(n, { remind_at: nextOccurrence(n.remind_at, n.repeat) }) : put(n, { reminder_done: true });
 }
 
@@ -172,7 +179,7 @@ function noteEl(n, compact) {
       if (confirm("Delete this note?")) { await api("/api/notes/" + n.id, { method: "DELETE" }); refresh(); }
     } }));
   const lead = el("span", { className: "lead" });
-  if (filter !== "@reminders") {   // the reminders view is sorted by time, so cards are not moved there
+  if (S.filter !== "@reminders") {   // the reminders view is sorted by time, so cards are not moved there
     const grip = el("button", { className: "grip", type: "button", textContent: "⠿", title: "Drag to move. Or press Space, then the arrow keys.",
       "aria-label": "Move card", "aria-roledescription": "drag handle" });
     grip.addEventListener("pointerdown", e => startCardDrag(e, card));
