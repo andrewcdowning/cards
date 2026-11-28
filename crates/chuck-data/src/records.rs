@@ -91,7 +91,10 @@ pub struct RecordQuery {
     pub reminders_only: bool,
     /// None means no limit.
     pub limit: Option<usize>,
+    /// Deprecated; ignored when `after` is set.
     pub offset: usize,
+    /// Start just after this sort key (in this query's order). Rows equal to it are excluded.
+    pub after: Option<crate::cursor::After>,
 }
 
 /// Operations inside one unit of work.

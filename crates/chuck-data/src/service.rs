@@ -10,6 +10,7 @@ use chuck_core::domain::schedule::{self, ScheduleInput};
 use chuck_core::domain::search;
 use crate::ids;
 use crate::blob::BlobRef;
+use crate::cursor::After;
 use crate::records::{NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use crate::store::*;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -121,16 +122,49 @@ impl<'a, R: NoteRecords> NoteService<'a, R> {
     }
 
     pub fn list(&self, owner: &str, q: &NoteQuery) -> Result<Vec<Note>> {
+        Ok(self.list_page(owner, q)?.notes)
+    }
+
+    /// One page plus the cursor for the next. Asks the backend for one extra card to know whether more exist.
+    pub fn list_page(&self, owner: &str, q: &NoteQuery) -> Result<NotePage> {
+        let reminders_only = q.reminders.unwrap_or(false);
+        let after = match q.after.as_deref().filter(|c| !c.is_empty()) {
+            None => None,
+            Some(c) => {
+                let a = After::decode(c)?;
+                if matches!(a, After::Reminder { .. }) != reminders_only {
+                    return Err(StoreError::Invalid("cursor is from a different list".into()));
+                }
+                Some(a)
+            }
+        };
+        let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE) as usize;
         let rq = RecordQuery {
             terms: q.q.as_deref().map(search::terms).unwrap_or_default(),
             tag: q.tag.as_deref().filter(|t| !t.is_empty()).map(|t| t.trim_start_matches('#').to_lowercase()),
             from: q.from,
             to: q.to,
-            reminders_only: q.reminders.unwrap_or(false),
-            limit: Some(q.limit.unwrap_or(DEFAULT_PAGE).min(MAX_PAGE) as usize),
-            offset: q.offset.unwrap_or(0) as usize,
+            reminders_only,
+            limit: Some(limit + 1),
+            offset: if after.is_some() { 0 } else { q.offset.unwrap_or(0) as usize },
+            after,
         };
-        self.records.transact(|tx| Ok(tx.query_notes(owner, &rq)?.into_iter().map(to_note).collect()))
+        let mut recs = self.records.transact(|tx| tx.query_notes(owner, &rq))?;
+        let more = recs.len() > limit;
+        recs.truncate(limit);
+        let next = match (more, recs.last()) {
+            (true, Some(last)) => Some(
+                if reminders_only {
+                    After::Reminder { at: last.schedule.remind_at.unwrap_or(0), id: last.id.clone() }
+                } else {
+                    After::Display { pinned: last.open_todos > 0, position: last.position.clone(), id: last.id.clone() }
+                }
+                .encode(),
+            ),
+            _ => None,
+        };
+        let notes: Vec<Note> = recs.into_iter().map(to_note).collect();
+        Ok(NotePage { notes, next })
     }
 
     pub fn get(&self, owner: &str, id: &str) -> Result<Note> {
@@ -262,6 +296,9 @@ macro_rules! note_service_methods {
         }
         fn list(&self, owner: &str, q: &$crate::store::NoteQuery) -> $crate::store::Result<Vec<$crate::store::Note>> {
             $crate::service::NoteService::new($crate::service::HasRecords::records(self)).list(owner, q)
+        }
+        fn list_page(&self, owner: &str, q: &$crate::store::NoteQuery) -> $crate::store::Result<$crate::store::NotePage> {
+            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).list_page(owner, q)
         }
         fn tags(&self, owner: &str) -> $crate::store::Result<Vec<$crate::store::TagCount>> {
             $crate::service::NoteService::new($crate::service::HasRecords::records(self)).tags(owner)

@@ -10,6 +10,7 @@
 use chuck_control::{AccountRecords, OwnerRecords, Usage};
 use chuck_core::domain::order::Slot;
 use chuck_data::blob::BlobRef;
+use chuck_data::cursor::After;
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::service::HasRecords;
 use chuck_data::store::*;
@@ -152,7 +153,14 @@ impl RecordTx for MemTx<'_> {
         } else {
             hits.sort_by(display_order);
         }
-        let ids: Vec<String> = hits.into_iter().map(|(id, _)| id).skip(q.offset).take(q.limit.unwrap_or(usize::MAX)).collect();
+        if let Some(after) = &q.after {
+            hits.retain(|(id, r)| match after {
+                After::Reminder { at, id: aid } => (r.schedule.remind_at, id.as_str()) > (Some(*at), aid.as_str()),
+                After::Display { pinned, position, id: aid } => (r.open_todos > 0, r.position.as_str(), id.as_str()) < (*pinned, position.as_str(), aid.as_str()),
+            });
+        }
+        let skip = if q.after.is_some() { 0 } else { q.offset };
+        let ids: Vec<String> = hits.into_iter().map(|(id, _)| id).skip(skip).take(q.limit.unwrap_or(usize::MAX)).collect();
         Ok(ids.into_iter().filter_map(|id| self.full(&id)).collect())
     }
 

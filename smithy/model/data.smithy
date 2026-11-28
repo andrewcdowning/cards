@@ -217,12 +217,22 @@ operation ListNotes {
         @httpQuery("limit")
         limit: Integer
 
+        /// Deprecated: use `after`. Ignored when `after` is given.
+        @deprecated(message: "use after")
         @httpQuery("offset")
         offset: Integer
+
+        /// The `next` value of the previous page. The page starts just after the card it names, so cards added or
+        /// removed in between never cause gaps or repeats. Opaque: do not build or parse it.
+        @httpQuery("after")
+        after: String
     }
     output := {
         @required
         notes: NoteList
+
+        /// Present when more cards may follow; pass it as `after`.
+        next: String
     }
     errors: [Unauthorized, InternalError]
 }

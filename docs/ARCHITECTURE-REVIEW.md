@@ -17,7 +17,7 @@ README).
 | A7 blanket error conversion | Fixed: collisions with stored data (unique, primary key, foreign key) are `StoreError::Conflict`, reported as 409; faults stay internal errors. The SQLite backend decides from SQLite's own error codes (checked against real errors); the shared crates know nothing about any database's messages |
 | A8 minor items | Partly. Fixed: a panic while holding a lock no longer breaks every later request (locks recover; a panic in a request was already contained as a 500, and the unfinished SQL work is rolled back); the single 1,550-line page is now `index.html` plus a stylesheet and eleven scripts, each starting with a line saying what it holds. Open, and needing a decision: reminders fire only in an open tab (a product choice: push or email), and the account export is built in memory (streaming or pre-signed URLs, to settle with the Lambda host). The scripts are still plain scripts sharing one scope, not modules |
 | B1 rules inside `sqlite.rs` | Fixed (PRs #22, #23): `domain` and `NoteService` |
-| B2 ordering and paging are SQL tricks | Partly (D2 done): positions are text keys that sort in any store, with room between any two, so moving a card writes only that card. Paging is still offset-based |
+| B2 ordering and paging are SQL tricks | Partly (D2 done): positions are text keys that sort in any store, with room between any two, so moving a card writes only that card. Paging is now by cursor (`after`/`next`), which any store can serve: a backend only answers "rows after this key". `offset` is deprecated |
 | B3 search contract | Fixed (PR #21): stated and tested for every backend |
 | B4 ids are rowids | Fixed (D1): ids of cards, files and rules are 26-character text ids made by the service, never reused, sorting in creation order; the stale-picture class of bug cannot recur. Breaking change for API clients (see docs/API.md) |
 | B5 tag model welded to the store | Fixed (PR #24) |
@@ -109,7 +109,7 @@ backend would have to copy.
 
 ### B2. Ordering and paging are SQL tricks
 
-Card order is a float `position` with midpoint insertion and a `renumber` fallback. Paging is `LIMIT ... OFFSET`. Both fit
+Card order is a float `position` with midpoint insertion and a `renumber` fallback. Paging was `LIMIT ... OFFSET` and is now cursor-based. Both fit
 SQL and fit key-value stores poorly.
 
 ### B3. Search semantics are FTS5's

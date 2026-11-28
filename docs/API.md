@@ -33,6 +33,14 @@ anything that is not an id of that shape (for example an old numeric id from a b
 exist. Releases before this change used numbers; clients that stored those numbers must start again from a fresh listing.
 Account ids are unchanged: they are whatever the sign-in provides.
 
+## Paging
+
+`GET /api/notes` returns `{ notes, next }`. `limit` defaults to 50 and is capped at 200. When `next` is present, send it back as
+`after` to get the following page; when it is absent there are no more cards. A cursor names the last card of the page by its
+sort key, so cards added or removed between requests never cause gaps or repeats. Treat it as opaque. A cursor is only valid
+for the same kind of list (a reminders cursor with `reminders=true`); anything else gives 400. `offset` still works but is
+deprecated and is ignored when `after` is given.
+
 ## Errors
 
 Error bodies are always `{"error": "<message>"}`. 400 means the request itself is wrong, 401 and 403 are about who you are,

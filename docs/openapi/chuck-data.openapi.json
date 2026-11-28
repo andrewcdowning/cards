@@ -418,8 +418,20 @@
                     {
                         "name": "offset",
                         "in": "query",
+                        "description": "Deprecated: use `after`. Ignored when `after` is given.",
                         "schema": {
-                            "type": "number"
+                            "type": "number",
+                            "description": "Deprecated: use `after`. Ignored when `after` is given.\nThis shape is deprecated: use after",
+                            "deprecated": true
+                        }
+                    },
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "description": "The `next` value of the previous page. The page starts just after the card it names, so cards added or\nremoved in between never cause gaps or repeats. Opaque: do not build or parse it.",
+                        "schema": {
+                            "type": "string",
+                            "description": "The `next` value of the previous page. The page starts just after the card it names, so cards added or\nremoved in between never cause gaps or repeats. Opaque: do not build or parse it."
                         }
                     }
                 ],
@@ -1402,6 +1414,10 @@
                         "items": {
                             "$ref": "#/components/schemas/Note"
                         }
+                    },
+                    "next": {
+                        "type": "string",
+                        "description": "Present when more cards may follow; pass it as `after`."
                     }
                 },
                 "required": [

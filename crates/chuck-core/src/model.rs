@@ -67,7 +67,18 @@ pub struct NoteQuery {
     /// Only pending reminders, soonest first.
     pub reminders: Option<bool>,
     pub limit: Option<u32>,
+    /// Deprecated: use `after`. Ignored when `after` is set.
     pub offset: Option<u32>,
+    /// The `next` cursor of the previous page. The page starts just after the card it names.
+    pub after: Option<String>,
+}
+
+/// One page of cards. `next` is set when there may be more; pass it as `after` to get them.
+#[derive(Debug, Serialize)]
+pub struct NotePage {
+    pub notes: Vec<Note>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

@@ -31,6 +31,8 @@ pub trait NoteStore: Send + Sync + 'static {
     fn update(&self, owner: &str, id: &str, input: &NoteInput) -> Result<Note>;
     fn delete(&self, owner: &str, id: &str) -> Result<()>;
     fn list(&self, owner: &str, q: &NoteQuery) -> Result<Vec<Note>>;
+    /// One page with the cursor for the next (`q.after`).
+    fn list_page(&self, owner: &str, q: &NoteQuery) -> Result<NotePage>;
     fn tags(&self, owner: &str) -> Result<Vec<TagCount>>;
     fn get(&self, owner: &str, id: &str) -> Result<Note>;
     /// Moves a card to sit between two neighbours as the user sees them: `prev` directly above it, `next` directly
