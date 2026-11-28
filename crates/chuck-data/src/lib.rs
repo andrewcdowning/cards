@@ -6,6 +6,7 @@ pub mod blob;
 pub mod cursor;
 pub mod ids;
 pub mod media;
+pub mod notify;
 pub mod owner;
 pub mod records;
 pub mod service;

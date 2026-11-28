@@ -6,6 +6,7 @@ pub mod card;
 pub mod id;
 pub mod input;
 pub mod order;
+pub mod recurrence;
 pub mod schedule;
 pub mod search;
 
@@ -19,6 +20,7 @@ mod tests {
             ("id.rs", include_str!("id.rs")),
             ("input.rs", include_str!("input.rs")),
             ("order.rs", include_str!("order.rs")),
+            ("recurrence.rs", include_str!("recurrence.rs")),
             ("schedule.rs", include_str!("schedule.rs")),
             ("search.rs", include_str!("search.rs")),
         ];

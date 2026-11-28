@@ -29,6 +29,7 @@ cases!(
     update_semantics,
     paging,
     paging_groups,
+    notify_records,
     card_kinds,
     attachment_cap,
     ownership_is_checked_first,

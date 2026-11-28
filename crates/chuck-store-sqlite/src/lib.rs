@@ -3,6 +3,7 @@ use chuck_core::domain::order::Slot;
 use chuck_core::domain::schedule::Schedule;
 use chuck_data::blob::BlobRef;
 use chuck_data::cursor::After;
+use chuck_data::notify::{DueReminder, NotifyRecords, Target};
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::store::*;
 use chuck_data::tagmodel::{FeedbackCount, HasTagModel, ModelCache, TagModelService, TagSource};
@@ -28,6 +29,7 @@ pub const MIGRATIONS: &[(&str, MigrationStep)] = &[
     ("baseline: the schema as it stood when versions were introduced", migrate_baseline),
     ("card positions become sortable text, so moving a card never renumbers the others", migrate_text_positions),
     ("cards, files and rules get text ids that do not depend on the database", migrate_text_ids),
+    ("notification targets, server settings, and an index of pending reminders", migrate_notifications),
 ];
 
 /// Brings the database up to date. Refuses a database from a newer program instead of guessing.
@@ -45,6 +47,20 @@ pub fn run_migrations(conn: &mut Connection, steps: &[(&str, MigrationStep)]) ->
         tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).db()?;
         tx.commit().db()?;
     }
+    Ok(())
+}
+
+/// Step 4. Where to send each person's reminder notifications, a place for server settings (such as the push signing
+/// key), and an index so finding due reminders does not read every card.
+fn migrate_notifications(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE notify_targets(
+            owner TEXT NOT NULL, channel TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL,
+            tz TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
+            PRIMARY KEY(owner, channel, key));
+         CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         CREATE INDEX notes_due ON notes(remind_at) WHERE remind_at IS NOT NULL AND reminder_done=0;",
+    ).db()?;
     Ok(())
 }
 
@@ -683,6 +699,62 @@ impl SqliteStore {
     }
 }
 
+impl NotifyRecords for SqliteStore {
+    fn put_target(&self, owner: &str, t: &Target) -> Result<()> {
+        let conn = chuck_core::sync::lock(&self.conn);
+        conn.execute(
+            "INSERT INTO notify_targets(owner, channel, key, data, tz, created_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(owner, channel, key) DO UPDATE SET data=excluded.data, tz=excluded.tz",
+            params![owner, t.channel, t.key, t.data, t.tz, chuck_data::service::system_now()],
+        ).db()?;
+        Ok(())
+    }
+
+    fn targets(&self, owner: &str) -> Result<Vec<Target>> {
+        let conn = chuck_core::sync::lock(&self.conn);
+        let mut st = conn.prepare("SELECT channel, key, data, tz FROM notify_targets WHERE owner=?1 ORDER BY created_at, channel, key").db()?;
+        let rows = st.query_map([owner], |r| Ok(Target { channel: r.get(0)?, key: r.get(1)?, data: r.get(2)?, tz: r.get(3)? })).db()?.collect::<std::result::Result<_, _>>().db()?;
+        Ok(rows)
+    }
+
+    fn delete_target(&self, owner: &str, channel: &str, key: &str) -> Result<bool> {
+        let conn = chuck_core::sync::lock(&self.conn);
+        Ok(conn.execute("DELETE FROM notify_targets WHERE owner=?1 AND channel=?2 AND key=?3", params![owner, channel, key]).db()? > 0)
+    }
+
+    fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>> {
+        let conn = chuck_core::sync::lock(&self.conn);
+        let mut st = conn.prepare(
+            "SELECT n.owner, n.id, n.body, n.remind_at, n.repeat FROM notes n
+             WHERE n.remind_at IS NOT NULL AND n.remind_at <= ?1 AND n.reminder_done=0
+               AND EXISTS (SELECT 1 FROM notify_targets t WHERE t.owner=n.owner)
+             ORDER BY n.remind_at, n.id LIMIT ?2",
+        ).db()?;
+        let rows = st
+            .query_map(params![now, limit as i64], |r| {
+                let repeat: Option<String> = r.get(4)?;
+                Ok(DueReminder { owner: r.get(0)?, id: r.get(1)?, body: r.get(2)?, remind_at: r.get(3)?, repeat: repeat.filter(|r| !r.is_empty()) })
+            }).db()?
+            .collect::<std::result::Result<_, _>>().db()?;
+        Ok(rows)
+    }
+
+    fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool> {
+        let conn = chuck_core::sync::lock(&self.conn);
+        let n = conn.execute(
+            "UPDATE notes SET remind_at=?1, reminder_done=?2, updated_at=?3 WHERE id=?4 AND owner=?5 AND remind_at=?6 AND reminder_done=0",
+            params![remind_at, done as i64, now, id, owner, expect_remind_at],
+        ).db()?;
+        Ok(n > 0)
+    }
+
+    fn setting_or_init(&self, key: &str, init: &dyn Fn() -> String) -> Result<String> {
+        let conn = chuck_core::sync::lock(&self.conn);
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?1, ?2)", params![key, init()]).db()?;
+        Ok(conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).db()?)
+    }
+}
+
 impl TagSource for SqliteStore {
     fn training_version(&self, owner: &str) -> Result<u64> {
         Ok(chuck_core::sync::lock(&self.versions).get(owner).copied().unwrap_or(0))
@@ -816,6 +888,7 @@ impl OwnerRecords for SqliteStore {
             tx.execute("DELETE FROM attachments WHERE owner=?1", [owner]).db()?;
             tx.execute("DELETE FROM tag_rules WHERE owner=?1", [owner]).db()?;
             tx.execute("DELETE FROM suggestion_events WHERE owner=?1", [owner]).db()?;
+            tx.execute("DELETE FROM notify_targets WHERE owner=?1", [owner]).db()?;
             tx.commit().db()?;
         }
         self.models.forget(owner);
