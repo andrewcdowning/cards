@@ -28,6 +28,7 @@ cases!(
     search_contract,
     update_semantics,
     paging,
+    paging_groups,
     card_kinds,
     attachment_cap,
     ownership_is_checked_first,

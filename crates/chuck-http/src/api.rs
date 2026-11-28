@@ -284,7 +284,7 @@ async fn remove(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<Str
 async fn list(State(s): State<AppState>, Authed(p): Authed, Query(q): Query<NoteQuery>) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    Ok(Json(serde_json::json!({ "notes": blocking(move || st.list(&o, &q)).await? })))
+    Ok(Json(blocking(move || st.list_page(&o, &q)).await?))
 }
 
 async fn tags(State(s): State<AppState>, Authed(p): Authed) -> Result<impl IntoResponse, ApiError> {
@@ -364,19 +364,15 @@ async fn export(State(s): State<AppState>, Authed(p): Authed, Query(mut q): Quer
     let o = p.id.clone();
     let st = s.store.clone();
     let notes = blocking(move || {
-        const PAGE: u32 = 200;
         let mut all = Vec::new();
-        let mut offset = 0;
         loop {
-            q.limit = Some(PAGE);
-            q.offset = Some(offset);
-            let page = st.list(&o, &q)?;
-            let n = page.len() as u32;
-            all.extend(page);
-            if n < PAGE {
-                return Ok(all);
+            q.limit = Some(200);
+            let page = st.list_page(&o, &q)?;
+            all.extend(page.notes);
+            match page.next {
+                Some(c) => q.after = Some(c),
+                None => return Ok(all),
             }
-            offset += PAGE;
         }
     })
     .await?;
@@ -587,13 +583,13 @@ async fn export_me(State(s): State<AppState>, Authed(p): Authed) -> Result<impl 
     let (zip, date) = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, String), ApiError> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         let mut notes = Vec::new();
+        let mut q = NoteQuery { limit: Some(200), ..Default::default() };
         loop {
-            let q = NoteQuery { limit: Some(200), offset: Some(notes.len() as u32), ..Default::default() };
-            let page = st.list(&o, &q)?;
-            let n = page.len();
-            notes.extend(page);
-            if n < 200 {
-                break;
+            let page = st.list_page(&o, &q)?;
+            notes.extend(page.notes);
+            match page.next {
+                Some(c) => q.after = Some(c),
+                None => break,
             }
         }
         let total: i64 = notes.iter().flat_map(|n| n.attachments.iter()).map(|a| a.bytes).sum();

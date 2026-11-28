@@ -2,6 +2,7 @@ use chuck_control::{AccountRecords, OwnerRecords, Usage};
 use chuck_core::domain::order::Slot;
 use chuck_core::domain::schedule::Schedule;
 use chuck_data::blob::BlobRef;
+use chuck_data::cursor::After;
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::store::*;
 use chuck_data::tagmodel::{FeedbackCount, HasTagModel, ModelCache, TagModelService, TagSource};
@@ -536,6 +537,19 @@ impl RecordTx for SqliteTx<'_> {
         if let Some(to) = q.to {
             sql.push_str(" AND n.created_at<=?");
             args.push(to.into());
+        }
+        match &q.after {
+            Some(After::Reminder { at, id }) => {
+                sql.push_str(" AND (n.remind_at > ? OR (n.remind_at = ? AND n.id > ?))");
+                args.extend([(*at).into(), (*at).into(), id.clone().into()]);
+            }
+            Some(After::Display { pinned, position, id }) => {
+                // display order is (open todos first, position high to low, id high to low): "after" means lower on that list
+                let p = *pinned as i64;
+                sql.push_str(" AND ((n.open_todos > 0) < ? OR ((n.open_todos > 0) = ? AND (n.position < ? OR (n.position = ? AND n.id < ?))))");
+                args.extend([p.into(), p.into(), position.clone().into(), position.clone().into(), id.clone().into()]);
+            }
+            None => {}
         }
         if q.reminders_only {
             sql.push_str(" AND n.remind_at IS NOT NULL AND n.reminder_done=0 ORDER BY n.remind_at ASC, n.id ASC LIMIT ? OFFSET ?");

@@ -7,7 +7,7 @@ let filter = "";            // "" | tag name | "@reminders"
 let view = new URLSearchParams(location.search).get("view") || localStorage.getItem("chuck-view") || "feed";
 let boardLayout = new URLSearchParams(location.search).get("layout") || localStorage.getItem("chuck-layout") || "cols";
 let mode = "note";
-let offset = 0;
+let cursor = null;   // the `next` cursor of the last page loaded; null when there is no more
 
 /* ---------- helpers ---------- */
 const PALETTE = ["#0ea5e9","#22c55e","#f59e0b","#ef4444","#f43f5e","#14b8a6","#f97316","#06b6d4","#84cc16","#d946ef","#94a3b8","#FB7185","#FDBA74","#A3E635","#C4B5FD"];

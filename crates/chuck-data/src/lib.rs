@@ -3,6 +3,7 @@
 //! in `service::NoteService`, `tagmodel::TagModelService` and `chuck_core::domain`.
 
 pub mod blob;
+pub mod cursor;
 pub mod ids;
 pub mod media;
 pub mod owner;

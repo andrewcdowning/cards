@@ -43,20 +43,20 @@ let feedSeq = 0;   // only the newest load may write to the board (fast view swi
 async function loadFeed(reset) {
   const board = view === "board";
   const mine = ++feedSeq;
-  const extra = { limit: PAGE, offset: reset ? 0 : offset };
+  const extra = { limit: PAGE };
+  if (!reset && cursor) extra.after = cursor;
   if (filter === "@reminders") extra.reminders = "true"; else if (filter) extra.tag = filter;
-  const { notes } = await api("/api/notes?" + params(extra));
+  const { notes, next } = await api("/api/notes?" + params(extra));
   if (mine !== feedSeq) return;
   if (reset) {
     liveRecorders.forEach(r => { if (r !== composerRecorder) r.cleanup(); });
-    offset = 0;
     $("out").replaceChildren();
   }
   $("out").className = board ? "grid " + boardLayout : "";
   notes.forEach(n => $("out").append(cardEl(n, board)));
-  offset += notes.length;
+  cursor = next || null;
   if (reset && !notes.length) $("out").append(el("div", { className: "empty", textContent: filter === "@reminders" ? "No pending reminders" : "Nothing here yet" }));
-  $("more").hidden = notes.length < PAGE;
+  $("more").hidden = !cursor;
 }
 
 async function loadFilters() {
@@ -76,7 +76,7 @@ let pendingReminders = [];
 function pick(f) { filter = f; refresh(); }
 function syncExport() {
   const p = params();
-  p.delete("limit"); p.delete("offset");
+  p.delete("limit"); p.delete("after");
   if (filter && filter !== "@reminders") p.set("tag", filter);
   if (filter === "@reminders") p.set("reminders", "true");
   $("export").href = "/api/export" + (p.toString() ? "?" + p : "");

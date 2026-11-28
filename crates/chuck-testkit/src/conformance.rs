@@ -450,6 +450,77 @@ pub fn paging(make: &Make) {
     let newest_first: Vec<String> = ids.iter().rev().cloned().collect();
     assert_eq!(seen, newest_first);
     assert!(page(Some(10), Some(500)).is_empty());
+
+    // cursor paging: same order, no gaps or repeats, and the last page has no cursor
+    let mut got = Vec::new();
+    let mut q = NoteQuery { limit: Some(70), ..Default::default() };
+    let mut pages = 0;
+    loop {
+        let p = s.list_page("me", &q).unwrap();
+        pages += 1;
+        got.extend(p.notes.into_iter().map(|n| n.id));
+        match p.next {
+            Some(c) => q.after = Some(c),
+            None => break,
+        }
+    }
+    assert_eq!((got, pages), (newest_first.clone(), 3));
+    let exact = s.list_page("me", &NoteQuery { limit: Some(200), ..Default::default() }).unwrap();
+    assert!(exact.next.is_some(), "210 cards do not fit in one page of 200");
+    assert!(s.list_page("me", &NoteQuery { limit: Some(200), after: exact.next.clone(), ..Default::default() }).unwrap().next.is_none());
+    // a cursor survives changes: deleting the card it names and adding a new one does not skip or repeat other cards
+    let first = s.list_page("me", &NoteQuery { limit: Some(5), ..Default::default() }).unwrap();
+    let cursor = first.next.clone().unwrap();
+    s.delete("me", &first.notes[4].id).unwrap();
+    let added = s.create("me", &NoteInput { body: "late".into(), ..Default::default() }).unwrap();
+    let second = s.list_page("me", &NoteQuery { limit: Some(5), after: Some(cursor), ..Default::default() }).unwrap();
+    let expect: Vec<String> = newest_first[5..10].to_vec();
+    assert_eq!(second.notes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(), expect);
+    assert!(!second.notes.iter().any(|n| n.id == added.id));
+    // junk, and a cursor from the other list, are refused
+    for bad in ["zz", "00", "7820312032"] {
+        assert!(matches!(s.list_page("me", &NoteQuery { after: Some(bad.into()), ..Default::default() }), Err(StoreError::Invalid(_))), "{bad}");
+    }
+    assert!(matches!(
+        s.list_page("me", &NoteQuery { reminders: Some(true), after: Some(first.next.unwrap()), ..Default::default() }),
+        Err(StoreError::Invalid(_))
+    ));
+}
+
+/// Cursor paging through open-todo cards (which sort first) and through reminders (soonest first).
+pub fn paging_groups(make: &Make) {
+    let s = make();
+    let todo: Vec<String> = (0..4).map(|i| s.create("me", &NoteInput { body: format!("- [ ] t{i}"), ..Default::default() }).unwrap().id).collect();
+    let plain: Vec<String> = (0..4).map(|i| s.create("me", &NoteInput { body: format!("p{i}"), ..Default::default() }).unwrap().id).collect();
+    // the order itself is covered by manual_order_within_groups; here the pages must add up to one unpaged listing
+    let want: Vec<String> = s.list("me", &NoteQuery::default()).unwrap().into_iter().map(|n| n.id).collect();
+    assert_eq!(want.len(), 8);
+    assert!(want[..4].iter().all(|id| todo.contains(id)) && want[4..].iter().all(|id| plain.contains(id)), "open todos come first");
+    let walk = |q0: NoteQuery| {
+        let mut q = q0;
+        let mut out = Vec::new();
+        loop {
+            let p = s.list_page("me", &q).unwrap();
+            out.extend(p.notes.into_iter().map(|n| n.id));
+            match p.next {
+                Some(c) => q.after = Some(c),
+                None => return out,
+            }
+        }
+    };
+    assert_eq!(walk(NoteQuery { limit: Some(3), ..Default::default() }), want);
+
+    let r: Vec<String> = [300, 100, 200, 100, 400]
+        .iter()
+        .map(|at| s.create("me", &NoteInput { body: "r".into(), remind_at: Some(*at), ..Default::default() }).unwrap().id)
+        .collect();
+    let all = walk(NoteQuery { reminders: Some(true), limit: Some(2), ..Default::default() });
+    assert_eq!(all.len(), 5);
+    let times: Vec<i64> = all.iter().map(|id| s.get("me", id).unwrap().remind_at.unwrap()).collect();
+    assert_eq!(times, vec![100, 100, 200, 300, 400]);
+    let mut tie = vec![r[1].clone(), r[3].clone()];
+    tie.sort();
+    assert_eq!(all[..2].to_vec(), tie, "equal times order by id, and the cursor does not drop either");
 }
 
 fn new_attachment(key: &str) -> NewAttachment {
