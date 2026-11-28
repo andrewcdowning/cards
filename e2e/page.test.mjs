@@ -1,0 +1,245 @@
+// Click-through tests for the Chuck page, driven through headless Chrome. Run by `cargo test --test browser`
+// (which starts a server and sets CHUCK_URL), or by hand: CHUCK_URL=http://127.0.0.1:3000 node --test e2e/
+//
+// Every test starts from an empty account and fails on any script error or console error, so a broken script
+// (a missing global, a bad import) shows up here even when the feature under test happens to work.
+
+import { test, before, after, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import puppeteer from "puppeteer-core";
+
+const URL_ = process.env.CHUCK_URL;
+assert.ok(URL_, "CHUCK_URL is not set");
+
+function chromePath() {
+  const candidates = [
+    process.env.CHROME,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ].filter(Boolean);
+  const found = candidates.find(p => fs.existsSync(p));
+  assert.ok(found, "no Chrome found; set CHROME to its path");
+  return found;
+}
+
+let browser, page, problems;
+
+before(async () => {
+  browser = await puppeteer.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+});
+after(async () => { await browser?.close(); });
+
+const api = async (path, init) => {
+  const r = await fetch(URL_ + path, { ...init, headers: { "content-type": "application/json" } });
+  if (!r.ok && r.status !== 204) throw new Error(`${path}: ${r.status}`);
+  return r.status === 204 ? null : r.json();
+};
+const clearAll = async () => {
+  for (;;) {
+    const { notes, next } = await api("/api/notes?limit=200");
+    for (const n of notes) await api("/api/notes/" + n.id, { method: "DELETE" });
+    if (!next && !notes.length) return;
+    if (!next) return;
+  }
+};
+const addNote = body => api("/api/notes", { method: "POST", body: JSON.stringify({ body }) });
+
+beforeEach(async () => {
+  await clearAll();
+  page = await browser.newPage();
+  await page.setViewport({ width: 1200, height: 900 });
+  problems = [];
+  page.on("pageerror", e => problems.push("pageerror: " + e.message));
+  page.on("console", m => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) problems.push("console: " + m.text()); });
+  // a failed request is a problem unless it is the browser asking for a favicon
+  page.on("response", r => { if (r.status() >= 400 && !r.url().endsWith("/favicon.ico")) problems.push(`${r.status()} ${r.url()}`); });
+  page.on("dialog", d => d.accept());
+  await page.evaluateOnNewDocument(() => localStorage.setItem("chuck-view", "feed"));
+});
+afterEach(async () => {
+  await page.close();
+  assert.deepEqual(problems, [], "the page reported errors");
+});
+
+// Loaded means the first feed request has been drawn: either cards or the "Nothing here yet" line.
+const settle = () => page.waitForFunction(() => document.querySelector("#out")?.children.length > 0, { timeout: 15000 });
+const open = async () => { await page.goto(URL_ + "/", { waitUntil: "load" }); await settle(); };
+const reopen = async () => { await page.reload({ waitUntil: "load" }); await settle(); };
+const bodies = () => page.$$eval("#out > .note .body", els => els.map(e => e.innerText.trim()));
+const cardIds = () => page.$$eval("#out > .note", els => els.map(e => e.dataset.id));
+const waitCards = n => page.waitForFunction(n => document.querySelectorAll("#out > .note").length === n, {}, n);
+const compose = async text => {
+  await page.click("#composer textarea");
+  await page.type("#composer textarea", text);
+  await page.click("#composer .btn.primary");
+};
+const clickText = async (selector, text) => {
+  const h = await page.evaluateHandle((s, t) => [...document.querySelectorAll(s)].find(e => e.textContent.trim().startsWith(t)), selector, text);
+  assert.ok(h.asElement(), `no ${selector} with text ${text}`);
+  await h.asElement().click();
+};
+
+test("the page loads with no errors and an empty feed", async () => {
+  await open();
+  assert.equal(await page.title(), "Chuck");
+  assert.match(await page.$eval("#out", e => e.textContent), /Nothing here yet/);
+  assert.ok(await page.$("#composer textarea"));
+});
+
+test("a note can be written, shows its tag, and survives a reload", async () => {
+  await open();
+  await compose("Call the plumber #home");
+  await waitCards(1);
+  assert.deepEqual(await bodies(), ["Call the plumber #home"]);
+  assert.ok(await page.$eval("#out .tag", e => e.textContent.includes("#home")));
+  assert.match(await page.$eval("#tags", e => e.innerText), /#home/);
+  await reopen();
+  assert.deepEqual(await bodies(), ["Call the plumber #home"]);
+});
+
+test("a note can be edited and deleted", async () => {
+  await addNote("first draft");
+  await open();
+  await clickText("#out .acts button", "Edit");
+  await page.$eval("#out textarea", t => { t.value = ""; });
+  await page.type("#out textarea", "second draft");
+  await clickText("#out .btn.primary", "Save");
+  await page.waitForFunction(() => document.querySelector("#out .body")?.innerText.includes("second draft"));
+  await clickText("#out .acts button", "Delete");
+  await page.waitForFunction(() => !document.querySelector("#out > .note"));
+  assert.match(await page.$eval("#out", e => e.textContent), /Nothing here yet/);
+});
+
+test("a todo card ticks items, shows progress, and keeps them after a reload", async () => {
+  await open();
+  await clickText("#modes button", "Todo");
+  await page.waitForSelector("#composer input");
+  await page.type("#composer input", "Groceries");
+  await page.type("#composer textarea", "milk\neggs");
+  await page.click("#composer .btn.primary");
+  await waitCards(1);
+  assert.equal((await page.$$("#out .box")).length, 2);
+  assert.match(await page.$eval("#out .progress", e => e.innerText), /0\/2/);
+  await (await page.$("#out .box")).click();
+  await page.waitForFunction(() => /1\/2/.test(document.querySelector("#out .progress")?.innerText || ""));
+  await reopen();
+  assert.match(await page.$eval("#out .progress", e => e.innerText), /1\/2/);
+});
+
+test("search narrows the feed and clearing it brings everything back", async () => {
+  await addNote("apples and pears");
+  await addNote("tax return");
+  await open();
+  await waitCards(2);
+  await page.type("#q", "tax");
+  await page.waitForFunction(() => document.querySelectorAll("#out > .note").length === 1);
+  assert.deepEqual(await bodies(), ["tax return"]);
+  await page.$eval("#q", e => { e.value = ""; e.dispatchEvent(new Event("input")); });
+  await waitCards(2);
+});
+
+test("clicking a tag filters the feed", async () => {
+  await addNote("one #red");
+  await addNote("two #blue");
+  await open();
+  await waitCards(2);
+  await clickText("#tags .pill", "#red");
+  await page.waitForFunction(() => document.querySelectorAll("#out > .note").length === 1);
+  assert.deepEqual(await bodies(), ["one #red"]);
+});
+
+test("a reminder card is created from words and listed under Reminders", async () => {
+  await open();
+  await clickText("#modes button", "Reminder");
+  await compose("remind me tomorrow at 3pm to call Bob");
+  await waitCards(1);
+  assert.ok(await page.$("#out .rem-chip"));
+  assert.match(await page.$eval("#tags", e => e.innerText), /Reminders\s*1/);
+  await clickText("#tags .pill", "🔔 Reminders");
+  await waitCards(1);
+});
+
+test("Load more follows the cursor: 60 cards arrive as 50 and then 10, in order", async () => {
+  for (let i = 1; i <= 60; i++) await addNote("card " + String(i).padStart(2, "0"));
+  await open();
+  await waitCards(50);
+  assert.equal((await bodies())[0], "card 60");
+  await page.click("#more");
+  await waitCards(60);
+  const all = await bodies();
+  assert.equal(new Set(all).size, 60, "no repeats");
+  assert.equal(all[59], "card 01");
+  assert.equal(await page.$eval("#more", e => e.hidden), true);
+});
+
+test("dragging a card by its grip reorders it, and the order survives a reload", async () => {
+  for (const t of ["a-first", "b-second", "c-third"]) await addNote(t);   // shown newest first: c, b, a
+  await open();
+  await waitCards(3);
+  assert.deepEqual(await bodies(), ["c-third", "b-second", "a-first"]);
+  const grip = await (await page.$("#out > .note:last-child .grip")).boundingBox();
+  const top = await (await page.$("#out > .note:first-child")).boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 20, grip.y - 30, { steps: 5 });
+  await page.mouse.move(grip.x + 20, top.y + 5, { steps: 15 });
+  await page.mouse.up();
+  await page.waitForFunction(() => !document.querySelector(".note.dragging, .note.placeholder"));
+  assert.deepEqual(await bodies(), ["a-first", "c-third", "b-second"]);
+  await new Promise(r => setTimeout(r, 400));   // the move is saved in the background
+  await reopen();
+  assert.deepEqual(await bodies(), ["a-first", "c-third", "b-second"]);
+});
+
+test("a card can be moved with the keyboard, and Escape puts it back", async () => {
+  for (const t of ["a-first", "b-second", "c-third"]) await addNote(t);
+  await open();
+  await waitCards(3);
+  await page.focus("#out > .note:first-child .grip");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await bodies(), ["c-third", "b-second", "a-first"], "cancelled move changes nothing");
+  await page.focus("#out > .note:first-child .grip");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
+  assert.deepEqual(await bodies(), ["b-second", "c-third", "a-first"]);
+  await new Promise(r => setTimeout(r, 400));
+  await reopen();
+  assert.deepEqual(await bodies(), ["b-second", "c-third", "a-first"]);
+});
+
+test("the board view lays cards out in a grid, and theme and view choices are remembered", async () => {
+  await addNote("x");
+  await addNote("y");
+  await open();
+  await clickText("#views button", "Board");
+  await page.waitForFunction(() => document.querySelector("#out")?.classList.contains("grid"));
+  await clickText("#themes button", "Light");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+  assert.equal(await page.evaluate(() => localStorage.getItem("chuck-theme")), "light");
+  assert.equal(await page.evaluate(() => localStorage.getItem("chuck-view")), "board");
+});
+
+test("auto-tag rules can be added and applied to existing notes", async () => {
+  await addNote("renew the passport");
+  await open();
+  await page.click("#rules summary");
+  await page.type("#rule-kw", "passport");
+  await page.type("#rule-tag", "travel");
+  await page.click("#rule-add");
+  await page.waitForFunction(() => document.querySelector("#rulelist")?.innerText.includes("travel"));
+  await page.click("#rule-apply");
+  await page.waitForFunction(() => document.querySelector("#tags")?.innerText.includes("#travel"));
+});
+
+test("the account panel shows who is signed in", async () => {
+  await open();
+  await page.click("#acct summary");
+  await page.waitForFunction(() => document.querySelector("#acct-who")?.innerText.trim().length > 0);
+});
