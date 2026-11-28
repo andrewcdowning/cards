@@ -1,5 +1,8 @@
 // Loading and laying out the feed and the board.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, PAGE, S, api, el, paint } from "./helpers.js";
+import { liveRecorders } from "./audio.js";
+import { cardEl } from "./cards.js";
 
 /* ---------- loading: feed and board ---------- */
 function params(extra = {}) {
@@ -14,7 +17,7 @@ function params(extra = {}) {
 /* Column packing: each card's grid span follows its real height. A ResizeObserver keeps it right as images load,
    cards are edited or items ticked; a MutationObserver picks up cards added or replaced anywhere in the board. */
 const PACK_ROW = 2, PACK_GAP = 14;
-function packCard(card) {
+export function packCard(card) {
   if (!card.parentElement || !card.parentElement.classList.contains("cols")) { card.style.gridRowEnd = ""; return; }
   const h = card.getBoundingClientRect().height;
   card.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + PACK_GAP) / PACK_ROW))}`;
@@ -40,31 +43,31 @@ new MutationObserver(muts => {
 boardEl.addEventListener("load", e => { if (e.target.tagName === "IMG") { const c = e.target.closest("#out > .note"); if (c) packCard(c); } }, true);
 
 let feedSeq = 0;   // only the newest load may write to the board (fast view switches or typing start several)
-async function loadFeed(reset) {
-  const board = view === "board";
+export async function loadFeed(reset) {
+  const board = S.view === "board";
   const mine = ++feedSeq;
   const extra = { limit: PAGE };
-  if (!reset && cursor) extra.after = cursor;
-  if (filter === "@reminders") extra.reminders = "true"; else if (filter) extra.tag = filter;
+  if (!reset && S.cursor) extra.after = S.cursor;
+  if (S.filter === "@reminders") extra.reminders = "true"; else if (S.filter) extra.tag = S.filter;
   const { notes, next } = await api("/api/notes?" + params(extra));
   if (mine !== feedSeq) return;
   if (reset) {
-    liveRecorders.forEach(r => { if (r !== composerRecorder) r.cleanup(); });
+    liveRecorders.forEach(r => { if (r !== S.composerRecorder) r.cleanup(); });
     $("out").replaceChildren();
   }
-  $("out").className = board ? "grid " + boardLayout : "";
+  $("out").className = board ? "grid " + S.boardLayout : "";
   notes.forEach(n => $("out").append(cardEl(n, board)));
-  cursor = next || null;
-  if (reset && !notes.length) $("out").append(el("div", { className: "empty", textContent: filter === "@reminders" ? "No pending reminders" : "Nothing here yet" }));
-  $("more").hidden = !cursor;
+  S.cursor = next || null;
+  if (reset && !notes.length) $("out").append(el("div", { className: "empty", textContent: S.filter === "@reminders" ? "No pending reminders" : "Nothing here yet" }));
+  $("more").hidden = !S.cursor;
 }
 
-async function loadFilters() {
+export async function loadFilters() {
   const [{ tags }, { notes: rem }] = await Promise.all([api("/api/tags"), api("/api/notes?reminders=true&limit=200")]);
-  pendingReminders = rem;
+  S.pendingReminders = rem;
   const box = $("tags");
   const mk = (cls, key, label, count, dot) => {
-    const b = el("button", { className: "pill " + cls + (filter === key ? " on" : ""), onclick: () => pick(key) },
+    const b = el("button", { className: "pill " + cls + (S.filter === key ? " on" : ""), onclick: () => pick(key) },
       ...(dot ? [el("span", { className: "dot" })] : []), el("span", { className: "t", textContent: label }), el("span", { className: "n", textContent: count }));
     return b;
   };
@@ -72,16 +75,15 @@ async function loadFilters() {
   tags.forEach(t => { const b = mk("", t.tag, "#" + t.tag, t.count, true); paint(b, t.tag); box.append(b); });
 }
 
-let pendingReminders = [];
-function pick(f) { filter = f; refresh(); }
+export function pick(f) { S.filter = f; refresh(); }
 function syncExport() {
   const p = params();
   p.delete("limit"); p.delete("after");
-  if (filter && filter !== "@reminders") p.set("tag", filter);
-  if (filter === "@reminders") p.set("reminders", "true");
+  if (S.filter && S.filter !== "@reminders") p.set("tag", S.filter);
+  if (S.filter === "@reminders") p.set("reminders", "true");
   $("export").href = "/api/export" + (p.toString() ? "?" + p : "");
 }
-async function refresh() {
+export async function refresh() {
   syncExport();
   try {
     await loadFeed(true);

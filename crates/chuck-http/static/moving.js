@@ -1,5 +1,7 @@
 // Moving cards: drag and keyboard.
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, api, el } from "./helpers.js";
+import { pick } from "./feed.js";
 
 /* ---------- moving cards ----------
    Drag a card by its grip: it floats under the pointer, a dashed placeholder shows where it will land, and the board
@@ -13,7 +15,7 @@ function groupNeighbours(card) {
   while (n && !sameGroup(card, n)) n = n.nextElementSibling;
   return { prev: p ? p.dataset.id : null, next: n ? n.dataset.id : null };
 }
-const say = text => { $("live").textContent = text; };
+export const say = text => { $("live").textContent = text; };
 function originOf(card) { return { parent: card.parentElement, nextNode: card.nextSibling, ...groupNeighbours(card) }; }
 function putBack(card, o) { o.parent.insertBefore(card, o.nextNode && o.nextNode.parentNode === o.parent ? o.nextNode : null); }
 
@@ -24,7 +26,7 @@ async function saveMove(card, o) {
   catch (e) { putBack(card, o); say("Move failed."); alert("Couldn't move the card: " + e.message); }
 }
 
-function startCardDrag(e, card) {
+export function startCardDrag(e, card) {
   if (e.button > 0 || card.classList.contains("picked")) return;
   e.preventDefault();
   const board = $("out"), rect = card.getBoundingClientRect();
@@ -77,7 +79,7 @@ function startCardDrag(e, card) {
   raf = requestAnimationFrame(tick);
 }
 
-function keyMoveCard(e, card) {
+export function keyMoveCard(e, card) {
   const grip = () => card.querySelector(".grip");
   if (e.key === " " || e.key === "Enter") {
     e.preventDefault();

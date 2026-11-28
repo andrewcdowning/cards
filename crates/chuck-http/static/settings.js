@@ -1,5 +1,7 @@
 // The sidebar panels: auto-tag rules and the account (export, delete, administrators).
-// One of the page scripts, loaded in order by index.html; they share one global scope. See crates/chuck-http/src/assets.rs.
+// A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
+import { $, api, el, paint } from "./helpers.js";
+import { refresh } from "./feed.js";
 
 /* ---------- auto-tag rules ---------- */
 async function loadRules() {
@@ -12,7 +14,7 @@ async function loadRules() {
       el("button", { className: "linkbtn", type: "button", textContent: "Remove", onclick: async () => { await api("/api/rules/" + r.id, { method: "DELETE" }); loadRules(); } }));
   }) : [el("div", { className: "hint", textContent: "No rules yet." })]));
 }
-function setupRules() {
+export function setupRules() {
   const msg = $("rule-msg");
   $("rule-add").onclick = async () => {
     msg.textContent = "";
