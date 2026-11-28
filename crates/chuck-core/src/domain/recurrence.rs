@@ -7,6 +7,8 @@
 use chrono::{DateTime, Datelike, Duration, LocalResult, Months, NaiveDateTime, TimeZone, Weekday};
 use chrono_tz::Tz;
 
+pub use chrono_tz::UTC;
+
 /// Parses an IANA zone name. None for anything else (callers fall back to UTC).
 pub fn zone(name: &str) -> Option<Tz> {
     name.parse().ok()

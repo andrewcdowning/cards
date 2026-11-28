@@ -4,6 +4,8 @@
 //! `BlobStore`. It never reads cards. Rules that protect accounts (an administrator cannot disable or delete their own
 //! account here) live in this service, not in the HTTP handlers, so every host that serves it applies them.
 
+pub mod reminders;
+
 use chuck_data::blob::BlobStore;
 use chuck_control::{AccountService, OwnerRecords, Principal};
 use chuck_data::service::system_now;
