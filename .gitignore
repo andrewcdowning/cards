@@ -4,3 +4,4 @@
 *.db-wal
 *-media/
 smithy/build/
+e2e/node_modules/
