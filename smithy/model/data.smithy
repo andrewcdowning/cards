@@ -24,6 +24,9 @@ service ChuckData {
         AddRule
         DeleteRule
         ApplyRules
+        GetPushKey
+        PutPushSubscription
+        DeletePushSubscription
         AddAttachment
         GetMedia
         DeleteMedia
@@ -454,6 +457,57 @@ operation ApplyRules {
         changed: Integer
     }
     errors: [Unauthorized, Conflict, InternalError]
+}
+
+/// The server's public key for browser push: pass it to `pushManager.subscribe` as `applicationServerKey`. 404 when this
+/// server does not run push notifications.
+@readonly
+@http(method: "GET", uri: "/api/push/key")
+operation GetPushKey {
+    output := {
+        /// base64url of the 65-byte public key.
+        @required
+        key: String
+    }
+    errors: [NotFound, Unauthorized, InternalError]
+}
+
+structure PushKeys {
+    @required
+    p256dh: String
+
+    @required
+    auth: String
+}
+
+/// Signs this browser up to be told when a reminder is due, even with the page closed. Send what the browser's
+/// `PushSubscription.toJSON()` gives, plus the user's time zone (such as "Europe/London"), which repeating reminders use.
+/// Sending the same endpoint again replaces it. At most 10 devices per account.
+@idempotent
+@http(method: "POST", uri: "/api/push/subscription", code: 204)
+operation PutPushSubscription {
+    input := {
+        /// The push service's URL for this browser. Must be https and point to a public server.
+        @required
+        endpoint: String
+
+        @required
+        keys: PushKeys
+
+        tz: String
+    }
+    errors: [BadRequest, NotFound, Unauthorized, InternalError]
+}
+
+/// Stops alerts to one browser. Succeeds whether or not it was signed up.
+@idempotent
+@http(method: "POST", uri: "/api/push/unsubscribe", code: 204)
+operation DeletePushSubscription {
+    input := {
+        @required
+        endpoint: String
+    }
+    errors: [Unauthorized, InternalError]
 }
 
 @mediaType("application/octet-stream")

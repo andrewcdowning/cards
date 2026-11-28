@@ -5,7 +5,8 @@ import { setupMedia } from "./audio.js";
 import { composerText, renderComposer, switchType } from "./composer.js";
 import { setupRules } from "./settings.js";
 import { loadFeed, packCard, refresh } from "./feed.js";
-import { checkReminders, setupNotify } from "./reminders.js";
+import { checkReminders } from "./reminders.js";
+import { setupPush } from "./push.js";
 
 /* ---------- chrome: themes, views, modes ---------- */
 function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem("chuck-theme", t); mark("themes", "t", t); }
@@ -31,5 +32,5 @@ document.querySelectorAll("#layouts button").forEach(b => b.onclick = () => setL
 let timer;
 ["q", "from", "to"].forEach(id => $(id).addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(refresh, 200); }));
 $("more").onclick = () => loadFeed(false);
-setupMedia(); renderComposer(); setupNotify(); setupRules(); refresh();
+setupMedia(); renderComposer(); setupPush(); setupRules(); refresh();
 checkReminders(); setInterval(checkReminders, 30000);

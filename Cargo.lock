@@ -230,6 +230,7 @@ name = "chuck"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "chrono",
  "chrono-tz",
  "chuck-control",
@@ -239,7 +240,10 @@ dependencies = [
  "chuck-mgmt",
  "chuck-store-sqlite",
  "chuck-testkit",
+ "chuck-webpush",
  "http-body-util",
+ "p256",
+ "rand_core",
  "rusqlite",
  "serde_json",
  "tokio",
@@ -284,6 +288,7 @@ dependencies = [
  "chuck-core",
  "chuck-data",
  "chuck-mgmt",
+ "chuck-webpush",
  "jsonwebtoken",
  "serde",
  "serde_json",

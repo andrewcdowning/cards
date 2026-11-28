@@ -7,7 +7,7 @@ pub mod cli;
 // library has always had, so `chuck::store::NoteStore` and `chuck::api::router` still work.
 pub use chuck_control as control;
 pub use chuck_core::{domain, export, media, tagging, zip};
-pub use chuck_data::{blob, note_service_methods, owner, records, service, store, tag_service_methods, tagmodel};
+pub use chuck_data::{notify, blob, note_service_methods, owner, records, service, store, tag_service_methods, tagmodel};
 pub use chuck_http::{api, auth};
 pub use chuck_mgmt as admin;
 pub use chuck_store_sqlite as sqlite;
@@ -40,6 +40,15 @@ pub struct Options {
     /// How often unused files are deleted (`CHUCK_SWEEP_MINUTES`, default 10; 0 turns the scheduled sweep off).
     pub sweep_interval: Option<std::time::Duration>,
     pub providers: auth::Providers,
+    /// Browser push alerts for reminders (`CHUCK_PUSH`, default on; `0` turns it off). The signing key is made on first use and
+    /// kept in the database.
+    pub push: bool,
+    /// Who push services should contact about this server: a `mailto:` or `https:` address (`CHUCK_PUSH_SUBJECT`).
+    pub push_subject: String,
+    /// How often due reminders are sent (`CHUCK_PUSH_SECONDS`, default 30; 0 turns the sender off).
+    pub push_interval: Option<std::time::Duration>,
+    /// Extra ways of telling people about reminders, beside browser push. See `with_channel`.
+    pub channels: Vec<Arc<dyn notify::Channel>>,
 }
 
 impl Options {
@@ -67,7 +76,22 @@ impl Options {
                 None => Some(std::time::Duration::from_secs(600)),
             },
             providers: auth::Providers::default(),
+            push: std::env::var("CHUCK_PUSH").map(|v| !matches!(v.trim(), "0" | "off" | "false")).unwrap_or(true),
+            push_subject: std::env::var("CHUCK_PUSH_SUBJECT").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "mailto:chuck-admin@localhost".into()),
+            push_interval: match std::env::var("CHUCK_PUSH_SECONDS").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+                Some(0) => None,
+                Some(s) => Some(std::time::Duration::from_secs(s)),
+                None => Some(std::time::Duration::from_secs(30)),
+            },
+            channels: Vec::new(),
         }
+    }
+
+    /// Adds a way of delivering reminders (email, a chat app, ...). People register targets for it by channel name; the
+    /// sender uses it for every target with that name. Implement `notify::Channel`.
+    pub fn with_channel(mut self, channel: Arc<dyn notify::Channel>) -> Self {
+        self.channels.push(channel);
+        self
     }
 
     /// Makes `CHUCK_AUTH=<name>` select this provider. `build` runs at startup and should read its own settings
@@ -153,7 +177,19 @@ pub async fn run(opts: Options) -> Result<(), String> {
     if admins.is_empty() {
         eprintln!("note: no administrators configured (CHUCK_ADMINS); nobody can manage accounts");
     }
-    let state = api::AppState::new(store, cfg.auth, blobs).with_admins(admins).with_account_cache(opts.account_cache);
+    let records: Arc<dyn notify::NotifyRecords> = store.clone();
+    let mut state = api::AppState::new(store, cfg.auth, blobs).with_admins(admins).with_account_cache(opts.account_cache);
+    let mut channels = opts.channels;
+    if opts.push {
+        let subject = opts.push_subject;
+        let key = records.setting_or_init("webpush_vapid_key", &|| chuck_webpush::Vapid::generate(&subject).private_key()).map_err(|e| format!("push key: {e:?}"))?;
+        let push = Arc::new(chuck_webpush::WebPush::new(chuck_webpush::Vapid::from_private_key(&key, &subject).map_err(|e| format!("push key: {e}"))?));
+        state = state.with_webpush(push.clone());
+        channels.push(push);
+    }
+    if let (Some(every), false) = (opts.push_interval, channels.is_empty()) {
+        spawn_reminder_sender(Arc::new(admin::reminders::ReminderDispatcher::new(records, channels)), every);
+    }
     if let Some(every) = opts.sweep_interval {
         spawn_sweeper(state.admin.clone(), every);
     }
@@ -161,6 +197,22 @@ pub async fn run(opts: Options) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| format!("bind {addr}: {e}"))?;
     println!("chuck listening on http://{addr} (auth: {})", cfg.names.join(","));
     axum::serve(listener, app).await.map_err(|e| e.to_string())
+}
+
+/// Sends due reminders to the people who asked to be told, for as long as the server runs.
+fn spawn_reminder_sender(dispatcher: Arc<admin::reminders::ReminderDispatcher>, every: std::time::Duration) {
+    tokio::spawn(async move {
+        loop {
+            let d = dispatcher.clone();
+            match tokio::task::spawn_blocking(move || d.tick()).await {
+                Ok(Ok(r)) if r.delivered > 0 || r.targets_removed > 0 => println!("sent reminders: {} delivered, {} left, {} devices removed", r.delivered, r.left, r.targets_removed),
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => eprintln!("sending reminders failed: {e:?}"),
+                Err(e) => eprintln!("sending reminders failed: {e}"),
+            }
+            tokio::time::sleep(every).await;
+        }
+    });
 }
 
 /// Deletes unused files now and then, for as long as the server runs. The first pass waits a little so that start-up is

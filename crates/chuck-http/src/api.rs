@@ -30,6 +30,8 @@ pub struct AppState {
     pub admin: Arc<AdminService>,
     admins: Arc<HashSet<String>>,
     account_cache: Duration,
+    /// Browser push, when this server runs it. Without it the push routes answer 404 and the page keeps its in-tab alerts.
+    pub webpush: Option<Arc<chuck_webpush::WebPush>>,
 }
 
 impl AppState {
@@ -37,7 +39,13 @@ impl AppState {
     pub fn new(store: Arc<dyn Store>, auth: Arc<dyn Authenticator>, blobs: Arc<dyn BlobStore>) -> Self {
         let admins = Arc::new(HashSet::new());
         let (accounts, admin) = Self::build(&store, &blobs, &admins, DEFAULT_ACCOUNT_CACHE);
-        Self { store, auth, blobs, accounts, admin, admins, account_cache: DEFAULT_ACCOUNT_CACHE }
+        Self { store, auth, blobs, accounts, admin, admins, account_cache: DEFAULT_ACCOUNT_CACHE, webpush: None }
+    }
+
+    /// Accept browser push subscriptions and publish the server's public key.
+    pub fn with_webpush(mut self, w: Arc<chuck_webpush::WebPush>) -> Self {
+        self.webpush = Some(w);
+        self
     }
 
     /// Owner ids that are administrators (`CHUCK_ADMINS`). Admins manage accounts; they cannot read anyone's content.
@@ -139,6 +147,9 @@ pub fn data_routes() -> Router<AppState> {
         .route("/api/rules", get(rules).post(add_rule))
         .route("/api/rules/apply", post(apply_rules))
         .route("/api/rules/:id", delete(delete_rule))
+        .route("/api/push/key", get(push_key))
+        .route("/api/push/subscription", post(push_subscribe))
+        .route("/api/push/unsubscribe", post(push_unsubscribe))
         .route(
             "/api/notes/:id/attachments",
             post(add_attachment).layer(DefaultBodyLimit::max(media::MAX_UPLOAD_BYTES + 1024)),
@@ -172,6 +183,7 @@ pub fn router_for(state: AppState, planes: &[Plane]) -> Router {
     let mut r = Router::new()
         .route("/", get(|| async { Html(crate::assets::INDEX) }))
         .route("/assets/:name", get(asset))
+        .route("/sw.js", get(service_worker))
         .route("/healthz", get(|| async { "ok" }));
     for plane in planes {
         r = r.merge(match plane {
@@ -197,6 +209,20 @@ async fn asset(Path(name): Path<String>) -> Response {
             .into_response(),
         None => ApiError(StatusCode::NOT_FOUND, "not found".into()).into_response(),
     }
+}
+
+/// The push service worker. Public, like the page. `Service-Worker-Allowed` is not needed at the root, and the file is
+/// never cached so a new version is picked up on the next visit.
+async fn service_worker() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        crate::assets::SERVICE_WORKER,
+    )
+        .into_response()
 }
 
 pub struct ApiError(StatusCode, String);
@@ -285,6 +311,59 @@ async fn list(State(s): State<AppState>, Authed(p): Authed, Query(q): Query<Note
     let o = p.id.clone();
     let st = s.store.clone();
     Ok(Json(blocking(move || st.list_page(&o, &q)).await?))
+}
+
+/// The most devices one account can ask to be told on.
+const MAX_PUSH_TARGETS: usize = 10;
+
+async fn push_key(State(s): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    let w = s.webpush.as_ref().ok_or(ApiError(StatusCode::NOT_FOUND, "push notifications are not enabled on this server".into()))?;
+    Ok(Json(serde_json::json!({ "key": w.public_key() })))
+}
+
+#[derive(Deserialize)]
+struct PushKeys {
+    p256dh: String,
+    auth: String,
+}
+
+/// The shape a browser's `PushSubscription.toJSON()` gives, plus the user's time zone.
+#[derive(Deserialize)]
+struct PushSubscriptionInput {
+    endpoint: String,
+    keys: PushKeys,
+    #[serde(default)]
+    tz: String,
+}
+
+async fn push_subscribe(State(s): State<AppState>, Authed(p): Authed, Json(b): Json<PushSubscriptionInput>) -> Result<impl IntoResponse, ApiError> {
+    let w = s.webpush.clone().ok_or(ApiError(StatusCode::NOT_FOUND, "push notifications are not enabled on this server".into()))?;
+    if !b.tz.is_empty() && chuck_core::domain::recurrence::zone(&b.tz).is_none() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "unknown time zone".into()));
+    }
+    let (o, st) = (p.id.clone(), s.store.clone());
+    blocking(move || {
+        // checking the address resolves its name, which can take a moment
+        let t = w.target_from_subscription(&b.endpoint, &b.keys.p256dh, &b.keys.auth, &b.tz).map_err(StoreError::Invalid)?;
+        let existing = st.targets(&o)?;
+        if existing.len() >= MAX_PUSH_TARGETS && !existing.iter().any(|x| x.channel == t.channel && x.key == t.key) {
+            return Err(StoreError::Invalid(format!("at most {MAX_PUSH_TARGETS} devices can be signed up for alerts; remove one first")));
+        }
+        st.put_target(&o, &t)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PushUnsubscribeInput {
+    endpoint: String,
+}
+
+async fn push_unsubscribe(State(s): State<AppState>, Authed(p): Authed, Json(b): Json<PushUnsubscribeInput>) -> Result<impl IntoResponse, ApiError> {
+    let (o, st) = (p.id.clone(), s.store.clone());
+    blocking(move || st.delete_target(&o, chuck_webpush::CHANNEL, &b.endpoint)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn tags(State(s): State<AppState>, Authed(p): Authed) -> Result<impl IntoResponse, ApiError> {

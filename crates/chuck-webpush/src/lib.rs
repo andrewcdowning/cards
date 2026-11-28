@@ -471,7 +471,7 @@ mod tests {
                         break (buf.len(), 0);
                     }
                 };
-                log.lock().unwrap().push((String::from_utf8_lossy(&buf[..head_end]).to_string(), buf[head_end..head_end + len].to_vec()));
+                log.lock().unwrap_or_else(|e| e.into_inner()).push((String::from_utf8_lossy(&buf[..head_end]).to_string(), buf[head_end..head_end + len].to_vec()));
                 let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
@@ -497,7 +497,7 @@ mod tests {
         let w = WebPush::allowing_local(Vapid::generate("mailto:a@b.c"));
         let t = w.target_from_subscription(&url, &B64.encode(&public), &B64.encode(auth), "UTC").unwrap();
         w.deliver(&t, &msg()).unwrap();
-        let (head, body) = seen.lock().unwrap()[0].clone();
+        let (head, body) = seen.lock().unwrap_or_else(|e| e.into_inner())[0].clone();
         let h = head.to_lowercase();
         assert!(h.starts_with("post /push/1 "), "{head}");
         for want in ["content-encoding: aes128gcm", "urgency: high", "ttl: 60", "topic: 01hzx3j9k2m4n5p6q7r8s9t0vw", "authorization: vapid t="] {
@@ -541,7 +541,7 @@ mod tests {
         // a target stored before a check existed, or edited in the database, still cannot be used to reach in
         let t = Target { channel: "webpush".into(), key: url, data: serde_json::json!({ "p256dh": B64.encode(&public), "auth": B64.encode(auth) }).to_string(), tz: "".into() };
         assert!(matches!(w.deliver(&t, &msg()), Err(DeliveryError::Failed(_))));
-        assert!(seen.lock().unwrap().is_empty(), "no request was made");
+        assert!(seen.lock().unwrap_or_else(|e| e.into_inner()).is_empty(), "no request was made");
     }
 
     #[test]
@@ -562,7 +562,7 @@ mod tests {
         let mut m = msg();
         m.body = "é".repeat(5000);
         w.deliver(&t, &m).unwrap();
-        let plain = decrypt(&seen.lock().unwrap()[0].1, &sk, &auth).unwrap();
+        let plain = decrypt(&seen.lock().unwrap_or_else(|e| e.into_inner())[0].1, &sk, &auth).unwrap();
         assert!(plain.len() <= MAX_PAYLOAD);
     }
 }

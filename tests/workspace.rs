@@ -13,7 +13,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("chuck-mgmt", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-store-sqlite", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-testkit", &["chuck-core", "chuck-data", "chuck-control"]),
-    ("chuck-http", &["chuck-core", "chuck-data", "chuck-control", "chuck-mgmt"]),
+    ("chuck-webpush", &["chuck-data"]),
+    ("chuck-http", &["chuck-core", "chuck-data", "chuck-control", "chuck-mgmt", "chuck-webpush"]),
 ];
 
 /// external crates a workspace crate must not use
@@ -24,6 +25,7 @@ const FORBIDDEN: &[(&str, &[&str])] = &[
     ("chuck-mgmt", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
     ("chuck-store-sqlite", &["axum", "tokio", "ureq", "jsonwebtoken"]),
     ("chuck-testkit", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
+    ("chuck-webpush", &["rusqlite", "axum", "tokio", "jsonwebtoken"]),
     ("chuck-http", &["rusqlite"]),
 ];
 
