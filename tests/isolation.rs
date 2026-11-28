@@ -6,7 +6,7 @@
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use chuck::auth::{sanitize_name, Authenticator, Identity};
-use chuck::{api, blob::FsBlobStore, sqlite::SqliteStore};
+use chuck::{api, blob::FsBlobStore};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -27,15 +27,18 @@ impl Authenticator for HeaderUser {
     }
 }
 
+#[macro_use]
+mod common;
+
 struct App {
     router: axum::Router,
     media: PathBuf,
 }
 
-fn app(name: &str) -> App {
-    let media = std::env::temp_dir().join(format!("chuck-isolation-{name}-{}", std::process::id()));
+fn app(name: &str, backend: &str) -> App {
+    let media = std::env::temp_dir().join(format!("chuck-isolation-{name}-{backend}-{}", std::process::id()));
     std::fs::remove_dir_all(&media).ok();
-    let state = api::AppState::new(Arc::new(SqliteStore::open(":memory:").unwrap()), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap())).with_admins(["root"]);
+    let state = api::AppState::new(common::store(backend), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap())).with_admins(["root"]);
     App { router: api::router(state), media }
 }
 
@@ -219,9 +222,8 @@ async fn alice_is_intact(a: &App, f: &Fixture) {
     assert_eq!(events.as_array().unwrap().len(), 1, "other users' feedback must not land on Alice's account");
 }
 
-#[tokio::test]
-async fn other_users_and_admins_cannot_touch_alices_data() {
-    let a = app("attack");
+async fn other_users_and_admins_cannot_touch_alices_data(backend: &str) {
+    let a = app("attack", backend);
     let f = alice_data(&a).await;
     for user in ["bob", "root"] {
         attack(&a, user, &f).await;
@@ -230,9 +232,8 @@ async fn other_users_and_admins_cannot_touch_alices_data() {
     std::fs::remove_dir_all(&a.media).ok();
 }
 
-#[tokio::test]
-async fn admins_see_accounts_but_never_content() {
-    let a = app("admin");
+async fn admins_see_accounts_but_never_content(backend: &str) {
+    let a = app("admin", backend);
     let f = alice_data(&a).await;
     a.json("GET", "/api/me", "bob", None).await;
 
@@ -301,9 +302,8 @@ async fn admins_see_accounts_but_never_content() {
     std::fs::remove_dir_all(&a.media).ok();
 }
 
-#[tokio::test]
-async fn my_data_export_and_account_deletion() {
-    let a = app("mine");
+async fn my_data_export_and_account_deletion(backend: &str) {
+    let a = app("mine", backend);
     let f = alice_data(&a).await;
     a.json("POST", "/api/notes", "bob", Some(json!({ "body": "bob's own" }))).await;
 
@@ -346,9 +346,8 @@ async fn my_data_export_and_account_deletion() {
     std::fs::remove_dir_all(&a.media).ok();
 }
 
-#[tokio::test]
-async fn unauthenticated_requests_are_refused_everywhere() {
-    let a = app("anon");
+async fn unauthenticated_requests_are_refused_everywhere(backend: &str) {
+    let a = app("anon", backend);
     let f = alice_data(&a).await;
     let m = f.image.clone();
     for (method, uri) in [
@@ -437,3 +436,5 @@ fn every_route_has_an_isolation_test() {
         assert!(routes.contains(c), "{c} is listed in tests/isolation.rs but is not a route any more");
     }
 }
+
+on_every_backend!(other_users_and_admins_cannot_touch_alices_data, admins_see_accounts_but_never_content, my_data_export_and_account_deletion, unauthenticated_requests_are_refused_everywhere);

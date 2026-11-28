@@ -126,3 +126,39 @@ fn locks_are_taken_with_the_recovering_helper() {
     }
     assert!(bad.is_empty(), "use chuck_core::sync::lock instead of lock().unwrap() in: {bad:?}");
 }
+
+/// Which database is used is decided in one place. Nothing but the SQLite crate may name SQLite's library or store, except the
+/// built-in registration of the `sqlite` backend in the top-level `src/lib.rs` (the composition root), which must stay one
+/// line. Everything else reaches storage through the traits, so a new database is a new crate, not changes in these.
+#[test]
+fn only_the_sqlite_crate_knows_sqlite() {
+    fn scan(dir: &std::path::Path, skip: &str, hits: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().unwrap() != skip {
+                    scan(&p, skip, hits);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                for banned in ["use rusqlite", "rusqlite::", "SqliteStore", "chuck_store_sqlite"] {
+                    if text.contains(banned) {
+                        hits.push(format!("{} ({banned})", p.display()));
+                    }
+                }
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut hits = Vec::new();
+    scan(&root.join("crates"), "chuck-store-sqlite", &mut hits);
+    assert!(hits.is_empty(), "these must reach SQLite only through the storage traits: {hits:?}");
+
+    // the top-level package: only src/lib.rs, and only to register the built-in backend
+    for f in ["main.rs", "cli.rs"] {
+        let text = std::fs::read_to_string(root.join("src").join(f)).unwrap();
+        assert!(!text.contains("SqliteStore") && !text.contains("chuck_store_sqlite"), "src/{f} must open the store through Options::open_store");
+    }
+    let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    assert_eq!(lib.matches("SqliteStore").count(), 1, "src/lib.rs names SqliteStore once, to register the built-in backend");
+}

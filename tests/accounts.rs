@@ -165,6 +165,9 @@ impl Authenticator for CountingAuth {
     }
 }
 
+#[macro_use]
+mod common;
+
 async fn send(router: &axum::Router, method: &str, uri: &str, user: &str, body: &str) -> (StatusCode, String) {
     let req = Request::builder().method(method).uri(uri).header("x-user", user).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
     let resp = router.clone().oneshot(req).await.unwrap();
@@ -172,26 +175,24 @@ async fn send(router: &axum::Router, method: &str, uri: &str, user: &str, body: 
     (status, String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes()).into_owned())
 }
 
-fn app(calls: Arc<AtomicUsize>) -> (axum::Router, Arc<SqliteStore>) {
-    let store = Arc::new(SqliteStore::open(":memory:").unwrap());
+fn app(calls: Arc<AtomicUsize>, backend: &str) -> (axum::Router, Arc<dyn chuck::control::Store>) {
+    let store = common::store(backend);
     let state = api::AppState::new(store.clone(), Arc::new(CountingAuth { calls }), Arc::new(MemBlobStore::new()))
         .with_admins(["root"])
         .with_account_cache(Duration::ZERO);
     (api::router(state), store)
 }
 
-#[tokio::test]
-async fn a_request_is_authenticated_once() {
+async fn a_request_is_authenticated_once(backend: &str) {
     let calls = Arc::new(AtomicUsize::new(0));
-    let (router, _) = app(calls.clone());
+    let (router, _) = app(calls.clone(), backend);
     let (s, _) = send(&router, "POST", "/api/notes", "ann", r#"{"body":"hello"}"#).await;
     assert_eq!(s, StatusCode::CREATED);
     assert_eq!(calls.load(Ordering::SeqCst), 1, "identity is read once per request, not once for the edge and again for the handler");
 }
 
-#[tokio::test]
-async fn refused_accounts_are_turned_away_before_the_body_is_read() {
-    let (router, store) = app(Arc::new(AtomicUsize::new(0)));
+async fn refused_accounts_are_turned_away_before_the_body_is_read(backend: &str) {
+    let (router, store) = app(Arc::new(AtomicUsize::new(0)), backend);
     send(&router, "GET", "/api/me", "ann", "").await;
     send(&router, "GET", "/api/me", "root", "").await;
 
@@ -210,9 +211,8 @@ async fn refused_accounts_are_turned_away_before_the_body_is_read() {
     assert_eq!(s, StatusCode::UNAUTHORIZED, "even deleting yourself is refused while deletion is under way");
 }
 
-#[tokio::test]
-async fn the_admin_screen_shows_deleting_accounts_and_deleting_finishes_them() {
-    let (router, store) = app(Arc::new(AtomicUsize::new(0)));
+async fn the_admin_screen_shows_deleting_accounts_and_deleting_finishes_them(backend: &str) {
+    let (router, store) = app(Arc::new(AtomicUsize::new(0)), backend);
     send(&router, "POST", "/api/notes", "ann", r#"{"body":"ann's card"}"#).await;
     send(&router, "GET", "/api/me", "root", "").await;
     store.set_account_status("ann", "deleting").unwrap(); // as left by a delete that failed half way
@@ -226,3 +226,5 @@ async fn the_admin_screen_shows_deleting_accounts_and_deleting_finishes_them() {
     let (_, list) = send(&router, "GET", "/api/admin/users", "root", "").await;
     assert!(!list.contains("\"id\":\"ann\""), "{list}");
 }
+
+on_every_backend!(a_request_is_authenticated_once, refused_accounts_are_turned_away_before_the_body_is_read, the_admin_screen_shows_deleting_accounts_and_deleting_finishes_them);

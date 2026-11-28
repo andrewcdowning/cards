@@ -14,10 +14,18 @@ pub use chuck_store_sqlite as sqlite;
 
 use std::sync::Arc;
 
+/// How to open a storage backend from the configuration. It reads what it needs from the `Options` (for SQLite, `db`) and
+/// its own environment variables.
+pub type StoreFactory = Arc<dyn Fn(&Options) -> Result<Arc<dyn control::Store>, String> + Send + Sync>;
+
 pub struct Options {
+    /// Where the data is, as the chosen backend reads it: for SQLite, the path of the database file (`CHUCK_DB`).
     pub db: String,
     pub addr: String,
-    /// Replaces the default SQLite store when set.
+    /// Which storage backend to open (`CHUCK_STORE`, default `sqlite`). See `with_backend` to add one.
+    pub backend: String,
+    pub backends: std::collections::HashMap<String, StoreFactory>,
+    /// Used as the store when set, instead of opening one by name.
     pub store: Option<Arc<dyn control::Store>>,
     /// Replaces the default attachment folder when set (for example with an S3 store).
     pub blobs: Option<Arc<dyn blob::BlobStore>>,
@@ -41,6 +49,13 @@ impl Options {
         Self {
             db: std::env::var("CHUCK_DB").unwrap_or_else(|_| "chuck.db".into()),
             addr: std::env::var("CHUCK_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into()),
+            backend: std::env::var("CHUCK_STORE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_BACKEND.into()),
+            backends: std::collections::HashMap::from([(
+                DEFAULT_BACKEND.to_string(),
+                Arc::new(|o: &Options| -> Result<Arc<dyn control::Store>, String> {
+                    Ok(Arc::new(sqlite::SqliteStore::open(&o.db).map_err(|e| format!("open database {}: {e:?}", o.db))?))
+                }) as StoreFactory,
+            )]),
             store: None,
             blobs: None,
             media_dir: std::env::var("CHUCK_MEDIA_DIR").ok().filter(|v| !v.is_empty()),
@@ -70,6 +85,31 @@ impl Options {
         self
     }
 
+    /// Makes `CHUCK_STORE=<name>` select a storage backend. `open` runs at start-up and should read its own settings and
+    /// return a clear error for bad configuration. Implement `control::Store` for your database (docs/BACKENDS.md).
+    pub fn with_backend<F>(mut self, name: &str, open: F) -> Self
+    where
+        F: Fn(&Options) -> Result<Arc<dyn control::Store>, String> + Send + Sync + 'static,
+    {
+        self.backends.insert(name.to_string(), Arc::new(open));
+        self
+    }
+
+    /// The store to serve: the one given with `with_store`, else the backend named by `backend`.
+    pub fn open_store(&self) -> Result<Arc<dyn control::Store>, String> {
+        if let Some(s) = &self.store {
+            return Ok(s.clone());
+        }
+        match self.backends.get(&self.backend) {
+            Some(open) => open(self),
+            None => {
+                let mut known: Vec<&str> = self.backends.keys().map(String::as_str).collect();
+                known.sort();
+                Err(format!("unknown storage backend `{}` (CHUCK_STORE); available: {}", self.backend, known.join(", ")))
+            }
+        }
+    }
+
     pub fn with_admins(mut self, admins: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.admins = admins.into_iter().map(Into::into).collect();
         self
@@ -81,11 +121,11 @@ impl Options {
     }
 }
 
+/// The backend used when `CHUCK_STORE` is not set.
+pub const DEFAULT_BACKEND: &str = "sqlite";
+
 pub async fn run(opts: Options) -> Result<(), String> {
-    let store: Arc<dyn control::Store> = match opts.store {
-        Some(s) => s,
-        None => Arc::new(sqlite::SqliteStore::open(&opts.db).map_err(|e| format!("open database: {e:?}"))?),
-    };
+    let store = opts.open_store()?;
     let blobs: Arc<dyn blob::BlobStore> = match opts.blobs {
         Some(b) => b,
         None => {

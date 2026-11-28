@@ -3,7 +3,7 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::{api, auth::Authenticator, blob::FsBlobStore, sqlite::SqliteStore};
+use chuck::{api, auth::Authenticator, blob::FsBlobStore};
 use http_body_util::BodyExt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,16 +17,19 @@ impl Authenticator for HeaderUser {
     }
 }
 
+#[macro_use]
+mod common;
+
 struct App {
     router: axum::Router,
     media: PathBuf,
     admin: Arc<chuck::admin::AdminService>,
 }
 
-fn app(name: &str) -> App {
-    let media = std::env::temp_dir().join(format!("chuck-media-test-{name}-{}", std::process::id()));
+fn app(name: &str, backend: &str) -> App {
+    let media = std::env::temp_dir().join(format!("chuck-media-test-{name}-{backend}-{}", std::process::id()));
     std::fs::remove_dir_all(&media).ok();
-    let state = api::AppState::new(Arc::new(SqliteStore::open(":memory:").unwrap()), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
+    let state = api::AppState::new(common::store(backend), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
     App { admin: state.admin.clone(), router: api::router(state), media }
 }
 
@@ -101,9 +104,8 @@ fn png_thumb() -> Vec<u8> {
     p
 }
 
-#[tokio::test]
-async fn upload_strips_metadata_and_serves_safely() {
-    let a = app("serve");
+async fn upload_strips_metadata_and_serves_safely(backend: &str) {
+    let a = app("serve", backend);
     let (s, card) = a.new_card("alice", "", true).await;
     assert_eq!(s, StatusCode::CREATED);
     let id = card["id"].as_str().unwrap().to_string();
@@ -141,9 +143,8 @@ async fn upload_strips_metadata_and_serves_safely() {
     assert_eq!(h["content-type"], "image/jpeg");
 }
 
-#[tokio::test]
-async fn rejects_what_is_not_an_allowed_image() {
-    let a = app("reject");
+async fn rejects_what_is_not_an_allowed_image(backend: &str) {
+    let a = app("reject", backend);
     let id = a.new_card("alice", "x", false).await.1["id"].as_str().unwrap().to_string();
     let svg = b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>".to_vec();
     assert_eq!(a.attach("alice", &id, svg, "x.jpg").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE, "type comes from bytes, not the name");
@@ -159,9 +160,8 @@ async fn rejects_what_is_not_an_allowed_image() {
     assert_eq!(a.files(), 0, "nothing rejected is stored");
 }
 
-#[tokio::test]
-async fn users_cannot_touch_each_others_media() {
-    let a = app("isolation");
+async fn users_cannot_touch_each_others_media(backend: &str) {
+    let a = app("isolation", backend);
     let id = a.new_card("alice", "alice's", false).await.1["id"].as_str().unwrap().to_string();
     let aid = a.attach("alice", &id, jpeg(1), "a.jpg").await.1["id"].as_str().unwrap().to_string();
     let m = format!("/api/media/{aid}");
@@ -181,9 +181,8 @@ async fn users_cannot_touch_each_others_media() {
     assert_eq!(s, StatusCode::OK, "alice's media is untouched");
 }
 
-#[tokio::test]
-async fn files_dedupe_per_user_and_are_cleaned_up() {
-    let a = app("gc");
+async fn files_dedupe_per_user_and_are_cleaned_up(backend: &str) {
+    let a = app("gc", backend);
     let c1 = a.new_card("alice", "one", false).await.1["id"].as_str().unwrap().to_string();
     let c2 = a.new_card("alice", "two", false).await.1["id"].as_str().unwrap().to_string();
     let cb = a.new_card("bob", "bob", false).await.1["id"].as_str().unwrap().to_string();
@@ -216,9 +215,8 @@ async fn files_dedupe_per_user_and_are_cleaned_up() {
     std::fs::remove_dir_all(&a.media).ok();
 }
 
-#[tokio::test]
-async fn move_endpoint_checks_owner_and_groups() {
-    let a = app("move");
+async fn move_endpoint_checks_owner_and_groups(backend: &str) {
+    let a = app("move", backend);
     let x = a.new_card("alice", "x", false).await.1["id"].as_str().unwrap().to_string();
     let y = a.new_card("alice", "y", false).await.1["id"].as_str().unwrap().to_string();
     let t = a.new_card("alice", "t\n- [ ] open", false).await.1["id"].as_str().unwrap().to_string();
@@ -239,9 +237,8 @@ async fn move_endpoint_checks_owner_and_groups() {
     std::fs::remove_dir_all(&a.media).ok();
 }
 
-#[tokio::test]
-async fn old_numeric_urls_and_made_up_ids_are_simply_not_found() {
-    let a = app("old-ids");
+async fn old_numeric_urls_and_made_up_ids_are_simply_not_found(backend: &str) {
+    let a = app("old-ids", backend);
     for uri in ["/api/media/12", "/api/media/12/thumb", "/api/notes/7", "/api/notes/7/attachments", "/api/rules/3", "/api/media/not-an-id", "/api/notes/..%2F..%2Fx"] {
         for method in ["GET", "PUT", "DELETE", "POST"] {
             let (s, _, body) = a.call(method, uri, Some("alice"), br#"{"body":"x"}"#.to_vec(), true).await;
@@ -252,3 +249,5 @@ async fn old_numeric_urls_and_made_up_ids_are_simply_not_found() {
         }
     }
 }
+
+on_every_backend!(upload_strips_metadata_and_serves_safely, rejects_what_is_not_an_allowed_image, users_cannot_touch_each_others_media, files_dedupe_per_user_and_are_cleaned_up, move_endpoint_checks_owner_and_groups, old_numeric_urls_and_made_up_ids_are_simply_not_found);
