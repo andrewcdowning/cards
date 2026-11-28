@@ -135,46 +135,8 @@ pub enum StoreError {
     Other(String),
 }
 
-/// What a database error means for the caller. Constraint violations that say "this collides with what is stored now"
-/// are conflicts; everything else (a full disk, a locked or corrupt file, a CHECK or NOT NULL violation, which would be a
-/// bug) stays `Other`. Matches the text SQLite gives for its constraint errors, because an error from another crate
-/// cannot be inspected any other way from here; the SQLite backend pins the wording with tests against real errors.
-/// A backend whose errors carry codes should return `StoreError::Conflict` itself.
-pub fn classify_database_error(message: &str) -> StoreError {
-    const COLLISIONS: [&str; 3] = ["UNIQUE constraint failed", "PRIMARY KEY constraint failed", "FOREIGN KEY constraint failed"];
-    if COLLISIONS.iter().any(|c| message.contains(c)) {
-        StoreError::Conflict("the data changed while saving; look again and retry".into())
-    } else {
-        StoreError::Other(message.to_string())
-    }
-}
-
-impl<E: std::error::Error> From<E> for StoreError {
-    fn from(e: E) -> Self {
-        classify_database_error(&e.to_string())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn collisions_are_conflicts_and_faults_are_not() {
-        for m in [
-            "UNIQUE constraint failed: users.id",
-            "PRIMARY KEY constraint failed",
-            "FOREIGN KEY constraint failed",
-        ] {
-            assert!(matches!(classify_database_error(m), StoreError::Conflict(_)), "{m}");
-        }
-        for m in ["disk I/O error", "database is locked", "CHECK constraint failed: role", "NOT NULL constraint failed: notes.body", "no such table: x"] {
-            assert!(matches!(classify_database_error(m), StoreError::Other(_)), "{m}");
-        }
-        let StoreError::Conflict(m) = classify_database_error("UNIQUE constraint failed: tag_rules.pattern") else { panic!() };
-        assert!(!m.contains("tag_rules"), "table and column names are not shown to callers");
-    }
-}
+// There is deliberately no blanket conversion from other error types. Each storage backend turns its own errors into a
+// `StoreError`, because only it knows which of them mean "the data changed meanwhile" (`Conflict`) and which are faults.
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 

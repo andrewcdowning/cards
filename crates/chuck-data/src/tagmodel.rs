@@ -28,7 +28,7 @@ pub trait TagSource: Send + Sync + 'static {
     fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>>;
     fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64, at: i64) -> Result<()>;
     /// All feedback, oldest first (part of the owner's data export).
-    fn feedback_events(&self, owner: &str) -> Result<Vec<FeedbackEvent>>;
+    fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>>;
     /// Owners that have cards, with how many each. Used by the command-line tools.
     fn owners(&self) -> Result<Vec<(String, i64)>>;
 }
@@ -152,7 +152,7 @@ impl<'a> TagModelService<'a> {
     }
 
     pub fn feedback_events(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
-        self.source.feedback_events(owner)
+        self.source.feedback_log(owner)
     }
 }
 

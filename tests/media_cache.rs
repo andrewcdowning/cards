@@ -5,11 +5,14 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::{api, auth::Authenticator, blob::FsBlobStore, sqlite::SqliteStore};
+use chuck::{api, auth::Authenticator, blob::FsBlobStore};
 use http_body_util::BodyExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower::ServiceExt;
+
+#[macro_use]
+mod common;
 
 struct HeaderUser;
 impl Authenticator for HeaderUser {
@@ -23,10 +26,10 @@ struct App {
     media: PathBuf,
 }
 
-fn app(name: &str) -> App {
-    let media = std::env::temp_dir().join(format!("chuck-media-cache-test-{name}-{}", std::process::id()));
+fn app(name: &str, backend: &str) -> App {
+    let media = std::env::temp_dir().join(format!("chuck-media-cache-test-{name}-{backend}-{}", std::process::id()));
     std::fs::remove_dir_all(&media).ok();
-    let state = api::AppState::new(Arc::new(SqliteStore::open(":memory:").unwrap()), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
+    let state = api::AppState::new(common::store(backend), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
     App { router: api::router(state), media }
 }
 
@@ -74,9 +77,8 @@ fn jpeg(salt: u8) -> Vec<u8> {
     j
 }
 
-#[tokio::test]
-async fn a_new_picture_is_never_served_under_an_old_pictures_url_or_etag() {
-    let a = app("reuse");
+async fn a_new_picture_is_never_served_under_an_old_pictures_url_or_etag(backend: &str) {
+    let a = app("reuse", backend);
     let card = a.new_card("alice", "pics", false).await.1["id"].as_str().unwrap().to_string();
     let first = a.attach("alice", &card, jpeg(1), "first.jpg").await.1;
     let (id1, v1) = (first["id"].as_str().unwrap().to_string(), first["v"].as_str().unwrap().to_string());
@@ -118,3 +120,5 @@ async fn a_new_picture_is_never_served_under_an_old_pictures_url_or_etag() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&a.media).ok();
 }
+
+on_every_backend!(a_new_picture_is_never_served_under_an_old_pictures_url_or_etag);

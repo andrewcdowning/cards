@@ -31,7 +31,7 @@ pub const MIGRATIONS: &[(&str, MigrationStep)] = &[
 
 /// Brings the database up to date. Refuses a database from a newer program instead of guessing.
 pub fn run_migrations(conn: &mut Connection, steps: &[(&str, MigrationStep)]) -> Result<()> {
-    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).db()?;
     let latest = steps.len() as i64;
     if current > latest {
         return Err(StoreError::Other(format!(
@@ -39,10 +39,10 @@ pub fn run_migrations(conn: &mut Connection, steps: &[(&str, MigrationStep)]) ->
         )));
     }
     for (i, (name, step)) in steps.iter().enumerate().skip(current as usize) {
-        let tx = conn.transaction()?;
+        let tx = conn.transaction().db()?;
         step(&tx).map_err(|e| StoreError::Other(format!("schema step {} ({name}) failed: {e:?}", i + 1)))?;
-        tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1))?;
-        tx.commit()?;
+        tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).db()?;
+        tx.commit().db()?;
     }
     Ok(())
 }
@@ -51,10 +51,10 @@ pub fn run_migrations(conn: &mut Connection, steps: &[(&str, MigrationStep)]) ->
 /// sorts in display order and always has room between two values. Every owner's cards keep exactly the order they had:
 /// the numbers are replaced by evenly spread text keys in the same order (highest first, ties by newest).
 fn migrate_text_positions(conn: &Connection) -> Result<()> {
-    conn.execute_batch("ALTER TABLE notes ADD COLUMN pos TEXT NOT NULL DEFAULT '';")?;
+    conn.execute_batch("ALTER TABLE notes ADD COLUMN pos TEXT NOT NULL DEFAULT '';").db()?;
     let rows: Vec<(String, i64)> = {
-        let mut st = conn.prepare("SELECT owner, id FROM notes ORDER BY owner, position DESC, id DESC")?;
-        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT owner, id FROM notes ORDER BY owner, position DESC, id DESC").db()?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
         v
     };
     let mut i = 0;
@@ -64,7 +64,7 @@ fn migrate_text_positions(conn: &Connection) -> Result<()> {
         // the first card in display order gets the largest key
         let keys = chuck_core::domain::order::spread(group.len());
         for (id, key) in group.iter().zip(keys.iter().rev()) {
-            conn.execute("UPDATE notes SET pos=?1 WHERE id=?2", params![key, id])?;
+            conn.execute("UPDATE notes SET pos=?1 WHERE id=?2", params![key, id]).db()?;
         }
         i += group.len();
     }
@@ -73,7 +73,7 @@ fn migrate_text_positions(conn: &Connection) -> Result<()> {
          ALTER TABLE notes DROP COLUMN position;
          ALTER TABLE notes RENAME COLUMN pos TO position;
          CREATE INDEX notes_owner_position ON notes(owner, position);",
-    )?;
+    ).db()?;
     Ok(())
 }
 
@@ -86,18 +86,18 @@ fn migrate_text_ids(conn: &Connection) -> Result<()> {
         "CREATE TEMP TABLE map_notes(old INTEGER PRIMARY KEY, new TEXT NOT NULL);
          CREATE TEMP TABLE map_attachments(old INTEGER PRIMARY KEY, new TEXT NOT NULL);
          CREATE TEMP TABLE map_rules(old INTEGER PRIMARY KEY, new TEXT NOT NULL);",
-    )?;
+    ).db()?;
     for (table, map) in [("notes", "map_notes"), ("attachments", "map_attachments"), ("tag_rules", "map_rules")] {
         let rows: Vec<(i64, i64)> = {
-            let mut st = conn.prepare(&format!("SELECT id, created_at FROM {table} ORDER BY created_at, id"))?;
-            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+            let mut st = conn.prepare(&format!("SELECT id, created_at FROM {table} ORDER BY created_at, id")).db()?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
             v
         };
         let mut last_ms = 0u64;
         for (old, created_at) in rows {
             // the creation time, nudged forward when several rows share a second, so every id is larger than the one before
             last_ms = ((created_at.max(0) as u64) * 1000).max(last_ms + 1);
-            conn.execute(&format!("INSERT INTO {map}(old, new) VALUES(?1, ?2)"), params![old, chuck_data::ids::new_id_at(last_ms)])?;
+            conn.execute(&format!("INSERT INTO {map}(old, new) VALUES(?1, ?2)"), params![old, chuck_data::ids::new_id_at(last_ms)]).db()?;
         }
     }
     conn.execute_batch(
@@ -170,7 +170,7 @@ fn migrate_text_ids(conn: &Connection) -> Result<()> {
          DROP TABLE map_notes;
          DROP TABLE map_attachments;
          DROP TABLE map_rules;",
-    )?;
+    ).db()?;
     Ok(())
 }
 
@@ -222,40 +222,40 @@ fn migrate_baseline(conn: &Connection) -> Result<()> {
                created_at INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS attachments_note ON attachments(note_id, position);
              CREATE INDEX IF NOT EXISTS attachments_owner_blob ON attachments(owner, blob_key);",
-        )?;
+        ).db()?;
         // Additive migration for databases created before reminders existed.
         let has: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='remind_at'", [], |r| r.get(0))?;
+            "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='remind_at'", [], |r| r.get(0)).db()?;
         if has == 0 {
             conn.execute_batch(
                 "ALTER TABLE notes ADD COLUMN remind_at INTEGER;
                  ALTER TABLE notes ADD COLUMN repeat TEXT;
                  ALTER TABLE notes ADD COLUMN reminder_done INTEGER NOT NULL DEFAULT 0;
                  CREATE INDEX IF NOT EXISTS notes_remind ON notes(owner, remind_at);",
-            )?;
+            ).db()?;
         }
         // Todo cards: a due date, and a maintained count of open items so they can be pinned above other cards.
         let has: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='open_todos'", [], |r| r.get(0))?;
+            "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='open_todos'", [], |r| r.get(0)).db()?;
         if has == 0 {
             conn.execute_batch(
                 "ALTER TABLE notes ADD COLUMN due_at INTEGER;
                  ALTER TABLE notes ADD COLUMN open_todos INTEGER NOT NULL DEFAULT 0;",
-            )?;
+            ).db()?;
             let rows: Vec<(i64, String)> = {
-                let mut st = conn.prepare("SELECT id, body FROM notes WHERE body LIKE '%[ ]%'")?;
-                let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+                let mut st = conn.prepare("SELECT id, body FROM notes WHERE body LIKE '%[ ]%'").db()?;
+                let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
                 v
             };
             for (id, body) in rows {
-                conn.execute("UPDATE notes SET open_todos=?1 WHERE id=?2", params![open_items(&body), id])?;
+                conn.execute("UPDATE notes SET open_todos=?1 WHERE id=?2", params![open_items(&body), id]).db()?;
             }
         }
         // Audio length on attachments.
         let has: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('attachments') WHERE name='duration_ms'", [], |r| r.get(0))?;
+            "SELECT COUNT(*) FROM pragma_table_info('attachments') WHERE name='duration_ms'", [], |r| r.get(0)).db()?;
         if has == 0 {
-            conn.execute_batch("ALTER TABLE attachments ADD COLUMN duration_ms INTEGER;")?;
+            conn.execute_batch("ALTER TABLE attachments ADD COLUMN duration_ms INTEGER;").db()?;
         }
         // Accounts. Existing databases get a row for every owner that already has data.
         conn.execute_batch(
@@ -266,9 +266,9 @@ fn migrate_baseline(conn: &Connection) -> Result<()> {
                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled','deleting')),
                created_at INTEGER NOT NULL,
                last_seen_at INTEGER);",
-        )?;
+        ).db()?;
         // Older databases allowed only 'active' and 'disabled'. Rebuild the table (a few rows) to also allow 'deleting'.
-        let users_sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'", [], |r| r.get(0))?;
+        let users_sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'", [], |r| r.get(0)).db()?;
         if !users_sql.contains("'deleting'") {
             conn.execute_batch(
                 "CREATE TABLE users_new(
@@ -281,25 +281,25 @@ fn migrate_baseline(conn: &Connection) -> Result<()> {
                  INSERT INTO users_new SELECT id, display_name, role, status, created_at, last_seen_at FROM users;
                  DROP TABLE users;
                  ALTER TABLE users_new RENAME TO users;",
-            )?;
+            ).db()?;
         }
         conn.execute(
             "INSERT OR IGNORE INTO users(id, created_at)
              SELECT owner, ?1 FROM (SELECT owner FROM notes UNION SELECT owner FROM tag_rules UNION SELECT owner FROM suggestion_events)",
             [now()],
-        )?;
+        ).db()?;
         // Manual order: a position per card, highest first within each group. Backfilled from the order cards had
         // before, so nobody's board changes when this arrives.
         let has: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='position'", [], |r| r.get(0))?;
+            "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name='position'", [], |r| r.get(0)).db()?;
         if has == 0 {
-            conn.execute_batch("ALTER TABLE notes ADD COLUMN position REAL NOT NULL DEFAULT 0;")?;
+            conn.execute_batch("ALTER TABLE notes ADD COLUMN position REAL NOT NULL DEFAULT 0;").db()?;
             let ids: Vec<(String, i64)> = {
                 let mut st = conn.prepare(
                     "SELECT owner, id FROM notes ORDER BY owner, (open_todos > 0) DESC,
                        CASE WHEN open_todos > 0 THEN COALESCE(due_at, 9223372036854775807) END ASC, created_at DESC, id DESC",
-                )?;
-                let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+                ).db()?;
+                let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
                 v
             };
             let mut i = 0usize;
@@ -307,13 +307,38 @@ fn migrate_baseline(conn: &Connection) -> Result<()> {
                 let owner = &ids[i].0;
                 let group: Vec<i64> = ids[i..].iter().take_while(|(o, _)| o == owner).map(|(_, id)| *id).collect();
                 for (k, id) in group.iter().enumerate() {
-                    conn.execute("UPDATE notes SET position=?1 WHERE id=?2", params![(group.len() - k) as f64, id])?;
+                    conn.execute("UPDATE notes SET position=?1 WHERE id=?2", params![(group.len() - k) as f64, id]).db()?;
                 }
                 i += group.len();
             }
         }
-        conn.execute_batch("CREATE INDEX IF NOT EXISTS notes_owner_position ON notes(owner, position);")?;
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS notes_owner_position ON notes(owner, position);").db()?;
     Ok(())
+}
+
+/// What a SQLite error means for the caller. A uniqueness, primary-key or foreign-key violation means the write collided
+/// with what is stored now (a card removed while a file was being attached, say): a `Conflict`, which the API reports as
+/// 409. Everything else (a full disk, a locked or corrupt file, a CHECK or NOT NULL violation, which would be a bug) is a
+/// fault of the storage and stays `Other`. Decided from SQLite's own error codes, not from the wording of its messages.
+fn db_error(e: rusqlite::Error) -> StoreError {
+    use rusqlite::ffi;
+    if let rusqlite::Error::SqliteFailure(f, _) = &e {
+        if matches!(f.extended_code, ffi::SQLITE_CONSTRAINT_UNIQUE | ffi::SQLITE_CONSTRAINT_PRIMARYKEY | ffi::SQLITE_CONSTRAINT_FOREIGNKEY) {
+            return StoreError::Conflict("the data changed while saving; look again and retry".into());
+        }
+    }
+    StoreError::Other(e.to_string())
+}
+
+/// `result.db()?` converts a rusqlite error with `db_error`.
+trait Db<T> {
+    fn db(self) -> Result<T>;
+}
+
+impl<T> Db<T> for std::result::Result<T, rusqlite::Error> {
+    fn db(self) -> Result<T> {
+        self.map_err(db_error)
+    }
 }
 
 fn now() -> i64 {
@@ -322,15 +347,15 @@ fn now() -> i64 {
 
 impl SqliteStore {
     pub fn open(path: &str) -> Result<Self> {
-        let mut conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        let mut conn = Connection::open(path).db()?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;").db()?;
         run_migrations(&mut conn, MIGRATIONS)?;
         Ok(Self { conn: Mutex::new(conn), versions: Mutex::new(HashMap::new()), models: ModelCache::default() })
     }
 
     fn rule_pairs(conn: &Connection, owner: &str) -> Result<Vec<(String, String)>> {
-        let mut st = conn.prepare("SELECT pattern, tag FROM tag_rules WHERE owner=?1 ORDER BY created_at, id")?;
-        let rows = st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT pattern, tag FROM tag_rules WHERE owner=?1 ORDER BY created_at, id").db()?;
+        let rows = st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
@@ -370,14 +395,14 @@ struct SqliteTx<'c> {
 
 impl SqliteTx<'_> {
     fn owns(&self, owner: &str, id: &str) -> Result<bool> {
-        let n: i64 = self.tx.query_row("SELECT COUNT(*) FROM notes WHERE id=?1 AND owner=?2", params![id, owner], |r| r.get(0))?;
+        let n: i64 = self.tx.query_row("SELECT COUNT(*) FROM notes WHERE id=?1 AND owner=?2", params![id, owner], |r| r.get(0)).db()?;
         Ok(n > 0)
     }
 
     fn replace_tags(&self, id: &str, tags: &[String]) -> Result<()> {
-        self.tx.execute("DELETE FROM note_tags WHERE note_id=?1", [id])?;
+        self.tx.execute("DELETE FROM note_tags WHERE note_id=?1", [id]).db()?;
         for t in tags {
-            self.tx.execute("INSERT OR IGNORE INTO note_tags(note_id, tag) VALUES(?1, ?2)", params![id, t])?;
+            self.tx.execute("INSERT OR IGNORE INTO note_tags(note_id, tag) VALUES(?1, ?2)", params![id, t]).db()?;
         }
         Ok(())
     }
@@ -394,7 +419,7 @@ impl SqliteTx<'_> {
             let sql = format!(
                 "SELECT id, body, created_at, updated_at, remind_at, repeat, reminder_done, due_at, open_todos, position FROM notes WHERE owner=? AND id IN ({ph})"
             );
-            let mut st = self.tx.prepare(&sql)?;
+            let mut st = self.tx.prepare(&sql).db()?;
             let rows = st.query_map(params_from_iter(with_owner.iter()), |r| {
                 Ok(NoteRecord {
                     id: r.get(0)?,
@@ -407,27 +432,27 @@ impl SqliteTx<'_> {
                     tags: vec![],
                     attachments: vec![],
                 })
-            })?;
+            }).db()?;
             for row in rows {
-                let n = row?;
+                let n = row.db()?;
                 by_id.insert(n.id.clone(), n);
             }
 
             let sql = format!("SELECT note_id, tag FROM note_tags WHERE note_id IN ({ph}) ORDER BY tag");
-            let mut st = self.tx.prepare(&sql)?;
-            let rows = st.query_map(params_from_iter(ids_only.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut st = self.tx.prepare(&sql).db()?;
+            let rows = st.query_map(params_from_iter(ids_only.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).db()?;
             for row in rows {
-                let (id, tag) = row?;
+                let (id, tag) = row.db()?;
                 if let Some(n) = by_id.get_mut(&id) {
                     n.tags.push(tag);
                 }
             }
 
             let sql = format!("SELECT {ATTACHMENT_COLS} FROM attachments WHERE owner=? AND note_id IN ({ph}) ORDER BY position, id");
-            let mut st = self.tx.prepare(&sql)?;
-            let rows = st.query_map(params_from_iter(with_owner.iter()), attachment_row)?;
+            let mut st = self.tx.prepare(&sql).db()?;
+            let rows = st.query_map(params_from_iter(with_owner.iter()), attachment_row).db()?;
             for row in rows {
-                let a = row?;
+                let a = row.db()?;
                 if let Some(n) = by_id.get_mut(&a.note_id) {
                     n.attachments.push(a);
                 }
@@ -444,10 +469,10 @@ impl RecordTx for SqliteTx<'_> {
             "INSERT INTO notes(id, owner, body, created_at, updated_at, remind_at, repeat, reminder_done, due_at, open_todos, position)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![n.id, owner, n.body, n.created_at, n.updated_at, s.remind_at, s.repeat, s.reminder_done as i64, s.due_at, n.open_todos, n.position],
-        )?;
+        ).db()?;
         // the search index is keyed by the table's own row number, which is not the id
         let rowid = self.tx.last_insert_rowid();
-        self.tx.execute("INSERT INTO notes_fts(rowid, body) VALUES(?1, ?2)", params![rowid, n.body])?;
+        self.tx.execute("INSERT INTO notes_fts(rowid, body) VALUES(?1, ?2)", params![rowid, n.body]).db()?;
         self.replace_tags(&n.id, &n.tags)?;
         self.changed.insert(owner.to_string());
         Ok(())
@@ -465,8 +490,8 @@ impl RecordTx for SqliteTx<'_> {
         self.tx.execute(
             "UPDATE notes SET body=?1, updated_at=?2, remind_at=?3, repeat=?4, reminder_done=?5, due_at=?6, open_todos=?7 WHERE id=?8 AND owner=?9",
             params![n.body, n.updated_at, s.remind_at, s.repeat, s.reminder_done as i64, s.due_at, n.open_todos, n.id, owner],
-        )?;
-        self.tx.execute("UPDATE notes_fts SET body=?1 WHERE rowid=(SELECT rowid FROM notes WHERE id=?2)", params![n.body, n.id])?;
+        ).db()?;
+        self.tx.execute("UPDATE notes_fts SET body=?1 WHERE rowid=(SELECT rowid FROM notes WHERE id=?2)", params![n.body, n.id]).db()?;
         self.replace_tags(&n.id, &n.tags)?;
         self.changed.insert(owner.to_string());
         Ok(())
@@ -480,15 +505,15 @@ impl RecordTx for SqliteTx<'_> {
     }
 
     fn touch_note(&mut self, owner: &str, id: &str, updated_at: i64) -> Result<()> {
-        self.tx.execute("UPDATE notes SET updated_at=?1 WHERE id=?2 AND owner=?3", params![updated_at, id, owner])?;
+        self.tx.execute("UPDATE notes SET updated_at=?1 WHERE id=?2 AND owner=?3", params![updated_at, id, owner]).db()?;
         Ok(())
     }
 
     fn delete_note(&mut self, owner: &str, id: &str) -> Result<bool> {
-        let rowid: Option<i64> = self.tx.query_row("SELECT rowid FROM notes WHERE id=?1 AND owner=?2", params![id, owner], |r| r.get(0)).optional()?;
+        let rowid: Option<i64> = self.tx.query_row("SELECT rowid FROM notes WHERE id=?1 AND owner=?2", params![id, owner], |r| r.get(0)).optional().db()?;
         let Some(rowid) = rowid else { return Ok(false) };
-        self.tx.execute("DELETE FROM notes WHERE id=?1 AND owner=?2", params![id, owner])?;
-        self.tx.execute("DELETE FROM notes_fts WHERE rowid=?1", [rowid])?; // tags and attachments follow by foreign key
+        self.tx.execute("DELETE FROM notes WHERE id=?1 AND owner=?2", params![id, owner]).db()?;
+        self.tx.execute("DELETE FROM notes_fts WHERE rowid=?1", [rowid]).db()?; // tags and attachments follow by foreign key
         self.changed.insert(owner.to_string());
         Ok(true)
     }
@@ -520,7 +545,7 @@ impl RecordTx for SqliteTx<'_> {
         }
         args.push(q.limit.map_or(-1, |l| l as i64).into());
         args.push((q.offset as i64).into());
-        let ids: Vec<String> = self.tx.prepare(&sql)?.query_map(params_from_iter(args), |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+        let ids: Vec<String> = self.tx.prepare(&sql).db()?.query_map(params_from_iter(args), |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
         self.load_notes(owner, &ids)
     }
 
@@ -530,19 +555,19 @@ impl RecordTx for SqliteTx<'_> {
             .query_row("SELECT position, open_todos > 0, due_at FROM notes WHERE id=?1 AND owner=?2", params![id, owner], |r| {
                 Ok(Slot { pos: r.get(0)?, pinned: r.get(1)?, due: r.get(2)? })
             })
-            .optional()?)
+            .optional().db()?)
     }
 
     fn slots(&mut self, owner: &str) -> Result<Vec<(String, Slot)>> {
         let mut st = self.tx.prepare(
             "SELECT n.id, n.position, n.open_todos > 0, n.due_at FROM notes n WHERE n.owner=?1 ORDER BY (n.open_todos > 0) DESC, n.position DESC, n.id DESC",
-        )?;
-        let v = st.query_map([owner], |r| Ok((r.get(0)?, Slot { pos: r.get(1)?, pinned: r.get(2)?, due: r.get(3)? })))?.collect::<std::result::Result<_, _>>()?;
+        ).db()?;
+        let v = st.query_map([owner], |r| Ok((r.get(0)?, Slot { pos: r.get(1)?, pinned: r.get(2)?, due: r.get(3)? }))).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(v)
     }
 
     fn set_position(&mut self, owner: &str, id: &str, position: &str) -> Result<()> {
-        self.tx.execute("UPDATE notes SET position=?1 WHERE id=?2 AND owner=?3", params![position, id, owner])?;
+        self.tx.execute("UPDATE notes SET position=?1 WHERE id=?2 AND owner=?3", params![position, id, owner]).db()?;
         Ok(())
     }
 
@@ -550,28 +575,28 @@ impl RecordTx for SqliteTx<'_> {
         let mut st = self.tx.prepare(
             "SELECT t.tag, COUNT(*) c FROM note_tags t JOIN notes n ON n.id=t.note_id
              WHERE n.owner=?1 GROUP BY t.tag ORDER BY c DESC, t.tag",
-        )?;
-        let rows = st.query_map([owner], |r| Ok(TagCount { tag: r.get(0)?, count: r.get(1)? }))?.collect::<std::result::Result<_, _>>()?;
+        ).db()?;
+        let rows = st.query_map([owner], |r| Ok(TagCount { tag: r.get(0)?, count: r.get(1)? })).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
     fn rules(&mut self, owner: &str) -> Result<Vec<Rule>> {
-        let mut st = self.tx.prepare("SELECT id, pattern, tag FROM tag_rules WHERE owner=?1 ORDER BY created_at, id")?;
-        let rows = st.query_map([owner], |r| Ok(Rule { id: r.get(0)?, pattern: r.get(1)?, tag: r.get(2)? }))?.collect::<std::result::Result<_, _>>()?;
+        let mut st = self.tx.prepare("SELECT id, pattern, tag FROM tag_rules WHERE owner=?1 ORDER BY created_at, id").db()?;
+        let rows = st.query_map([owner], |r| Ok(Rule { id: r.get(0)?, pattern: r.get(1)?, tag: r.get(2)? })).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
     fn insert_rule(&mut self, owner: &str, id: &str, pattern: &str, tag: &str, created_at: i64) -> Result<Rule> {
-        self.tx.execute("INSERT INTO tag_rules(id, owner, pattern, tag, created_at) VALUES(?1, ?2, ?3, ?4, ?5)", params![id, owner, pattern, tag, created_at])?;
+        self.tx.execute("INSERT INTO tag_rules(id, owner, pattern, tag, created_at) VALUES(?1, ?2, ?3, ?4, ?5)", params![id, owner, pattern, tag, created_at]).db()?;
         Ok(Rule { id: id.to_string(), pattern: pattern.to_string(), tag: tag.to_string() })
     }
 
     fn delete_rule(&mut self, owner: &str, id: &str) -> Result<bool> {
-        Ok(self.tx.execute("DELETE FROM tag_rules WHERE id=?1 AND owner=?2", params![id, owner])? > 0)
+        Ok(self.tx.execute("DELETE FROM tag_rules WHERE id=?1 AND owner=?2", params![id, owner]).db()? > 0)
     }
 
     fn count_attachments(&mut self, owner: &str, note_id: &str) -> Result<i64> {
-        Ok(self.tx.query_row("SELECT COUNT(*) FROM attachments WHERE note_id=?1 AND owner=?2", params![note_id, owner], |r| r.get(0))?)
+        Ok(self.tx.query_row("SELECT COUNT(*) FROM attachments WHERE note_id=?1 AND owner=?2", params![note_id, owner], |r| r.get(0)).db()?)
     }
 
     fn insert_attachment(&mut self, owner: &str, id: &str, note_id: &str, a: &NewAttachment, created_at: i64) -> Result<AttachmentRecord> {
@@ -582,31 +607,31 @@ impl RecordTx for SqliteTx<'_> {
             "SELECT COALESCE(MAX(position), -1) + 1 FROM attachments WHERE note_id=?1 AND owner=?2",
             params![note_id, owner],
             |r| r.get(0),
-        )?;
+        ).db()?;
         self.tx.execute(
             "INSERT INTO attachments(id, owner, note_id, position, blob_key, sha256, mime, bytes, width, height, name, created_at, duration_ms)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![id, owner, note_id, next, a.file.key(), a.sha256, a.mime, a.bytes, a.width, a.height, a.name, created_at, a.duration_ms],
-        )?;
+        ).db()?;
         self.get_attachment(owner, id)?.ok_or(StoreError::NotFound)
     }
 
     fn get_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
         let sql = format!("SELECT {ATTACHMENT_COLS} FROM attachments WHERE id=?1 AND owner=?2");
-        Ok(self.tx.query_row(&sql, params![id, owner], attachment_row).optional()?)
+        Ok(self.tx.query_row(&sql, params![id, owner], attachment_row).optional().db()?)
     }
 
     fn set_thumb(&mut self, owner: &str, id: &str, preview: &BlobRef) -> Result<()> {
         if self.get_attachment(owner, id)?.is_none() {
             return Err(StoreError::NotFound);
         }
-        self.tx.execute("UPDATE attachments SET thumb_key=?1 WHERE id=?2 AND owner=?3", params![preview.key(), id, owner])?;
+        self.tx.execute("UPDATE attachments SET thumb_key=?1 WHERE id=?2 AND owner=?3", params![preview.key(), id, owner]).db()?;
         Ok(())
     }
 
     fn delete_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
         let Some(a) = self.get_attachment(owner, id)? else { return Ok(None) };
-        self.tx.execute("DELETE FROM attachments WHERE id=?1 AND owner=?2", params![id, owner])?;
+        self.tx.execute("DELETE FROM attachments WHERE id=?1 AND owner=?2", params![id, owner]).db()?;
         Ok(Some(a))
     }
 }
@@ -621,12 +646,12 @@ impl chuck_data::service::HasRecords for SqliteStore {
 impl NoteRecords for SqliteStore {
     fn transact<T>(&self, f: impl FnOnce(&mut dyn RecordTx) -> Result<T>) -> Result<T> {
         let mut conn = chuck_core::sync::lock(&self.conn);
-        let mut t = SqliteTx { tx: conn.transaction()?, changed: HashSet::new() };
+        let mut t = SqliteTx { tx: conn.transaction().db()?, changed: HashSet::new() };
         let out = f(&mut t);
         let changed = std::mem::take(&mut t.changed);
         match out {
             Ok(v) => {
-                t.tx.commit()?;
+                t.tx.commit().db()?;
                 self.bump_versions(changed);
                 Ok(v)
             }
@@ -651,8 +676,8 @@ impl TagSource for SqliteStore {
 
     fn bodies(&self, owner: &str) -> Result<Vec<String>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT body FROM notes WHERE owner=?1")?;
-        let rows = st.query_map([owner], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT body FROM notes WHERE owner=?1").db()?;
+        let rows = st.query_map([owner], |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
@@ -663,12 +688,12 @@ impl TagSource for SqliteStore {
 
     fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT tag, SUM(action='accepted'), SUM(action='dismissed') FROM suggestion_events WHERE owner=?1 GROUP BY tag")?;
+        let mut st = conn.prepare("SELECT tag, SUM(action='accepted'), SUM(action='dismissed') FROM suggestion_events WHERE owner=?1 GROUP BY tag").db()?;
         let rows = st
             .query_map([owner], |r| {
                 Ok(FeedbackCount { tag: r.get(0)?, accepted: r.get::<_, i64>(1)?.max(0) as u32, dismissed: r.get::<_, i64>(2)?.max(0) as u32 })
-            })?
-            .collect::<std::result::Result<_, _>>()?;
+            }).db()?
+            .collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
@@ -677,24 +702,24 @@ impl TagSource for SqliteStore {
         conn.execute(
             "INSERT INTO suggestion_events(owner, tag, action, confidence, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
             params![owner, tag, if accepted { "accepted" } else { "dismissed" }, confidence, at],
-        )?;
+        ).db()?;
         Ok(())
     }
 
-    fn feedback_events(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
+    fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT tag, action, confidence, created_at FROM suggestion_events WHERE owner=?1 ORDER BY id")?;
+        let mut st = conn.prepare("SELECT tag, action, confidence, created_at FROM suggestion_events WHERE owner=?1 ORDER BY id").db()?;
         let rows = st
-            .query_map([owner], |r| Ok(FeedbackEvent { tag: r.get(0)?, action: r.get(1)?, confidence: r.get(2)?, created_at: r.get(3)? }))?
-            .collect::<std::result::Result<_, _>>()?;
+            .query_map([owner], |r| Ok(FeedbackEvent { tag: r.get(0)?, action: r.get(1)?, confidence: r.get(2)?, created_at: r.get(3)? })).db()?
+            .collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
     /// Owners with notes in this database, and how many each.
     fn owners(&self) -> Result<Vec<(String, i64)>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT owner, COUNT(*) FROM notes GROUP BY owner ORDER BY owner")?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT owner, COUNT(*) FROM notes GROUP BY owner ORDER BY owner").db()?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 }
@@ -706,7 +731,7 @@ fn user_row(r: &rusqlite::Row) -> rusqlite::Result<User> {
 impl AccountRecords for SqliteStore {
     fn account(&self, id: &str) -> Result<Option<User>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        Ok(conn.query_row("SELECT id, display_name, role, status, created_at, last_seen_at FROM users WHERE id=?1", [id], user_row).optional()?)
+        Ok(conn.query_row("SELECT id, display_name, role, status, created_at, last_seen_at FROM users WHERE id=?1", [id], user_row).optional().db()?)
     }
 
     fn insert_account_if_absent(&self, u: &User) -> Result<bool> {
@@ -714,47 +739,47 @@ impl AccountRecords for SqliteStore {
         let n = conn.execute(
             "INSERT OR IGNORE INTO users(id, display_name, role, status, created_at, last_seen_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
             params![u.id, u.display_name, u.role, u.status, u.created_at, u.last_seen_at],
-        )?;
+        ).db()?;
         Ok(n > 0)
     }
 
     fn update_account_profile(&self, id: &str, display_name: Option<&str>, role: &str, last_seen_at: Option<i64>) -> Result<()> {
         let conn = chuck_core::sync::lock(&self.conn);
-        conn.execute("UPDATE users SET display_name=?1, role=?2, last_seen_at=?3 WHERE id=?4", params![display_name, role, last_seen_at, id])?;
+        conn.execute("UPDATE users SET display_name=?1, role=?2, last_seen_at=?3 WHERE id=?4", params![display_name, role, last_seen_at, id]).db()?;
         Ok(())
     }
 
     fn set_account_status(&self, id: &str, status: &str) -> Result<bool> {
         let conn = chuck_core::sync::lock(&self.conn);
-        Ok(conn.execute("UPDATE users SET status=?1 WHERE id=?2", params![status, id])? > 0)
+        Ok(conn.execute("UPDATE users SET status=?1 WHERE id=?2", params![status, id]).db()? > 0)
     }
 
     fn list_accounts(&self) -> Result<Vec<User>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT id, display_name, role, status, created_at, last_seen_at FROM users ORDER BY created_at, id")?;
-        let rows = st.query_map([], user_row)?.collect::<std::result::Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT id, display_name, role, status, created_at, last_seen_at FROM users ORDER BY created_at, id").db()?;
+        let rows = st.query_map([], user_row).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
     fn remove_account(&self, id: &str) -> Result<bool> {
         let conn = chuck_core::sync::lock(&self.conn);
-        Ok(conn.execute("DELETE FROM users WHERE id=?1", [id])? > 0)
+        Ok(conn.execute("DELETE FROM users WHERE id=?1", [id]).db()? > 0)
     }
 }
 
 impl OwnerRecords for SqliteStore {
     fn usage(&self, owner: &str) -> Result<Usage> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let notes: i64 = conn.query_row("SELECT COUNT(*) FROM notes WHERE owner=?1", [owner], |r| r.get(0))?;
+        let notes: i64 = conn.query_row("SELECT COUNT(*) FROM notes WHERE owner=?1", [owner], |r| r.get(0)).db()?;
         let (attachments, storage_bytes): (i64, i64) =
-            conn.query_row("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM attachments WHERE owner=?1", [owner], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            conn.query_row("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM attachments WHERE owner=?1", [owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?;
         Ok(Usage { notes, attachments, storage_bytes })
     }
 
     fn blob_keys(&self, owner: &str) -> Result<Vec<String>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT blob_key, thumb_key FROM attachments WHERE owner=?1")?;
-        let rows: Vec<(String, Option<String>)> = st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT blob_key, thumb_key FROM attachments WHERE owner=?1").db()?;
+        let rows: Vec<(String, Option<String>)> = st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
         let mut keys: Vec<String> = rows.into_iter().flat_map(|(a, b)| std::iter::once(a).chain(b)).collect();
         keys.sort();
         keys.dedup();
@@ -763,21 +788,21 @@ impl OwnerRecords for SqliteStore {
 
     fn all_blob_keys(&self) -> Result<Vec<String>> {
         let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT blob_key FROM attachments UNION SELECT thumb_key FROM attachments WHERE thumb_key IS NOT NULL")?;
-        let rows = st.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT blob_key FROM attachments UNION SELECT thumb_key FROM attachments WHERE thumb_key IS NOT NULL").db()?;
+        let rows = st.query_map([], |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
         Ok(rows)
     }
 
     fn purge_rows(&self, owner: &str) -> Result<()> {
         {
             let conn = chuck_core::sync::lock(&self.conn);
-            let tx = conn.unchecked_transaction()?;
-            tx.execute("DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM notes WHERE owner=?1)", [owner])?;
-            tx.execute("DELETE FROM notes WHERE owner=?1", [owner])?; // tags and attachments follow by foreign key
-            tx.execute("DELETE FROM attachments WHERE owner=?1", [owner])?;
-            tx.execute("DELETE FROM tag_rules WHERE owner=?1", [owner])?;
-            tx.execute("DELETE FROM suggestion_events WHERE owner=?1", [owner])?;
-            tx.commit()?;
+            let tx = conn.unchecked_transaction().db()?;
+            tx.execute("DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM notes WHERE owner=?1)", [owner]).db()?;
+            tx.execute("DELETE FROM notes WHERE owner=?1", [owner]).db()?; // tags and attachments follow by foreign key
+            tx.execute("DELETE FROM attachments WHERE owner=?1", [owner]).db()?;
+            tx.execute("DELETE FROM tag_rules WHERE owner=?1", [owner]).db()?;
+            tx.execute("DELETE FROM suggestion_events WHERE owner=?1", [owner]).db()?;
+            tx.commit().db()?;
         }
         self.models.forget(owner);
         self.bump_versions([owner.to_string()]);
@@ -799,8 +824,7 @@ impl NoteStore for SqliteStore {
 
 #[cfg(test)]
 mod tests {
-    /// The conflict classification works on the text SQLite gives. Pin it against real errors, so a change in the library's
-    /// wording makes this fail instead of turning conflicts back into 500s.
+    /// Conflicts are told from faults by SQLite's own error codes. Check it against real errors from the real engine.
     #[test]
     fn real_constraint_errors_are_conflicts_and_real_faults_are_not() {
         let c = Connection::open_in_memory().unwrap();
@@ -813,7 +837,7 @@ mod tests {
              INSERT INTO named VALUES('x', 'y');",
         )
         .unwrap();
-        let err = |sql: &str| StoreError::from(c.execute_batch(sql).unwrap_err());
+        let err = |sql: &str| db_error(c.execute_batch(sql).unwrap_err());
         assert!(matches!(err("INSERT INTO named VALUES('x', 'z');"), StoreError::Conflict(_)), "text primary key");
         assert!(matches!(err("INSERT INTO named VALUES('w', 'y');"), StoreError::Conflict(_)), "unique column");
         assert!(matches!(err("INSERT INTO parent VALUES(1);"), StoreError::Conflict(_)), "integer primary key");
@@ -831,9 +855,9 @@ mod tests {
         a.execute_batch("CREATE TABLE t(x); BEGIN IMMEDIATE;").unwrap(); // holds the write lock
         let b = Connection::open(&path).unwrap();
         b.busy_timeout(std::time::Duration::from_millis(0)).unwrap();
-        let locked = StoreError::from(b.execute_batch("INSERT INTO t VALUES(1);").unwrap_err());
+        let locked = db_error(b.execute_batch("INSERT INTO t VALUES(1);").unwrap_err());
         assert!(matches!(locked, StoreError::Other(_)), "{locked:?}");
-        let io = StoreError::from(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR), None));
+        let io = db_error(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR), None));
         assert!(matches!(io, StoreError::Other(_)), "{io:?}");
         drop((a, b));
         let _ = std::fs::remove_file(&path);

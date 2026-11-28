@@ -2,11 +2,14 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::{api, auth::Authenticator, blob::FsBlobStore, sqlite::SqliteStore};
+use chuck::{api, auth::Authenticator, blob::FsBlobStore};
 use http_body_util::BodyExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower::ServiceExt;
+
+#[macro_use]
+mod common;
 
 struct HeaderUser;
 impl Authenticator for HeaderUser {
@@ -20,10 +23,10 @@ struct App {
     media: PathBuf,
 }
 
-fn app(name: &str) -> App {
-    let media = std::env::temp_dir().join(format!("chuck-audio-test-{name}-{}", std::process::id()));
+fn app(name: &str, backend: &str) -> App {
+    let media = std::env::temp_dir().join(format!("chuck-audio-test-{name}-{backend}-{}", std::process::id()));
     std::fs::remove_dir_all(&media).ok();
-    let state = api::AppState::new(Arc::new(SqliteStore::open(":memory:").unwrap()), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
+    let state = api::AppState::new(common::store(backend), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
     App { router: api::router(state), media }
 }
 
@@ -60,9 +63,8 @@ fn wav() -> Vec<u8> {
     v
 }
 
-#[tokio::test]
-async fn audio_upload_ranges_and_isolation() {
-    let a = app("ranges");
+async fn audio_upload_ranges_and_isolation(backend: &str) {
+    let a = app("ranges", backend);
     let (_, _, b) = a.req("POST", "/api/notes?media=true", Some("alice"), &[("content-type", "application/json")], br#"{"body":""}"#.to_vec()).await;
     let note: serde_json::Value = serde_json::from_slice(&b).unwrap();
     let nid = note["id"].as_str().unwrap().to_string();
@@ -118,3 +120,5 @@ async fn audio_upload_ranges_and_isolation() {
     assert_eq!(list[0]["attachments"][0]["mime"], "audio/wav");
     std::fs::remove_dir_all(&a.media).ok();
 }
+
+on_every_backend!(audio_upload_ranges_and_isolation);

@@ -1,23 +1,24 @@
 //! Command-line helpers that run against a local database instead of starting the server.
 
-use crate::tagmodel::{training_docs, TagSource};
-use crate::{sqlite::SqliteStore, tagging};
+use crate::tagmodel::training_docs;
+use crate::{tagging, Options, DEFAULT_BACKEND};
 
 const USAGE: &str = "usage: chuck eval-tags [--db PATH] [--owner ID]
 
 Leave-one-out evaluation of tag suggestions on your own notes: how often the hidden tag is suggested,
 precision and recall at each confidence cutoff, and whether the stated confidence matches reality.
---db defaults to $CHUCK_DB or chuck.db. --owner is only needed when the database holds several owners.";
+--db defaults to $CHUCK_DB or chuck.db. --owner is only needed when the database holds several owners.
+Uses the storage backend named by $CHUCK_STORE (default sqlite).";
 
 /// Returns the process exit code.
 pub fn eval_tags(args: &[String]) -> i32 {
-    let mut db = std::env::var("CHUCK_DB").unwrap_or_else(|_| "chuck.db".into());
+    let mut opts = Options::from_env();
     let mut owner: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--db" => match it.next() {
-                Some(v) => db = v.clone(),
+                Some(v) => opts.db = v.clone(),
                 None => return usage_error("--db needs a value"),
             },
             "--owner" => match it.next() {
@@ -31,14 +32,16 @@ pub fn eval_tags(args: &[String]) -> i32 {
             other => return usage_error(&format!("unknown argument `{other}`")),
         }
     }
-    if !std::path::Path::new(&db).exists() {
+    let db = opts.db.clone();
+    // A mistyped path must not quietly create an empty database; only a file-based backend has a path to check.
+    if opts.backend == DEFAULT_BACKEND && !std::path::Path::new(&db).exists() {
         eprintln!("database not found: {db}\n{USAGE}");
         return 2;
     }
-    let store = match SqliteStore::open(&db) {
+    let store = match opts.open_store() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("cannot open {db}: {e:?}");
+            eprintln!("cannot open the data: {e}");
             return 2;
         }
     };
@@ -64,7 +67,7 @@ pub fn eval_tags(args: &[String]) -> i32 {
             return 2;
         }
     };
-    match training_docs(&store, &owner) {
+    match training_docs(&*store, &owner) {
         Ok(docs) => {
             println!("owner: {owner}\n");
             print!("{}", tagging::evaluate(&docs));

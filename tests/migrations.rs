@@ -60,17 +60,17 @@ fn a_database_from_a_newer_program_is_refused_and_left_alone() {
 }
 
 fn create_a(c: &rusqlite::Connection) -> Result<()> {
-    c.execute_batch("CREATE TABLE a(x INTEGER); INSERT INTO a VALUES(1);")?;
+    c.execute_batch("CREATE TABLE a(x INTEGER); INSERT INTO a VALUES(1);").map_err(|e| StoreError::Other(e.to_string()))?;
     Ok(())
 }
 
 fn create_b_then_fail(c: &rusqlite::Connection) -> Result<()> {
-    c.execute_batch("CREATE TABLE b(x INTEGER);")?;
+    c.execute_batch("CREATE TABLE b(x INTEGER);").map_err(|e| StoreError::Other(e.to_string()))?;
     Err(StoreError::Other("boom".into()))
 }
 
 fn create_b(c: &rusqlite::Connection) -> Result<()> {
-    c.execute_batch("CREATE TABLE b(x INTEGER);")?;
+    c.execute_batch("CREATE TABLE b(x INTEGER);").map_err(|e| StoreError::Other(e.to_string()))?;
     Ok(())
 }
 

@@ -6,7 +6,7 @@ Local-first capture app: notes with `#tags`, full-text search, date filters. Rus
     cargo test
     cargo run --example custom_auth   # shows plugging in your own auth
 
-Env: `CHUCK_DB` (db path), `CHUCK_ADDR` (bind address, default loopback), `CHUCK_AUTH` (auth providers, see [docs/AUTH.md](docs/AUTH.md)).
+Env: `CHUCK_DB` (db path), `CHUCK_STORE` (storage backend, default `sqlite`; see [docs/BACKENDS.md](docs/BACKENDS.md)), `CHUCK_ADDR` (bind address, default loopback), `CHUCK_AUTH` (auth providers, see [docs/AUTH.md](docs/AUTH.md)).
 
 ## Cards
 
@@ -53,6 +53,7 @@ A Cargo workspace; the top-level `chuck` package is the binary and re-exports th
 
 - [docs/ARCHITECTURE-REVIEW.md](docs/ARCHITECTURE-REVIEW.md): review findings and how the store depends on SQLite.
 - [docs/specs/service-layer.md](docs/specs/service-layer.md): plan to split into data, control and management planes.
+- [docs/BACKENDS.md](docs/BACKENDS.md): how to add a database (`CHUCK_STORE` picks the backend; SQLite is the default).
 
 ## Hosting later on AWS
 

@@ -304,7 +304,7 @@ impl TagSource for MemRecords {
         Ok(())
     }
 
-    fn feedback_events(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
+    fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
         Ok(chuck_core::sync::lock(&self.state).feedback.iter().filter(|(o, _)| o == owner).map(|(_, e)| e.clone()).collect())
     }
 
@@ -463,5 +463,29 @@ impl OwnerRecords for MemStore {
     fn purge_rows(&self, owner: &str) -> Result<()> {
         self.models.forget(owner);
         self.records.purge_rows(owner)
+    }
+}
+
+impl TagSource for MemStore {
+    fn training_version(&self, owner: &str) -> Result<u64> {
+        self.records.training_version(owner)
+    }
+    fn bodies(&self, owner: &str) -> Result<Vec<String>> {
+        self.records.bodies(owner)
+    }
+    fn rule_pairs(&self, owner: &str) -> Result<Vec<(String, String)>> {
+        self.records.rule_pairs(owner)
+    }
+    fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>> {
+        self.records.feedback_counts(owner)
+    }
+    fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64, at: i64) -> Result<()> {
+        self.records.record_feedback(owner, tag, accepted, confidence, at)
+    }
+    fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
+        self.records.feedback_log(owner)
+    }
+    fn owners(&self) -> Result<Vec<(String, i64)>> {
+        self.records.owners()
     }
 }
