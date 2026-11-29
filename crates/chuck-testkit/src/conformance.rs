@@ -12,6 +12,7 @@
 use chuck_core::model::Identity;
 use chuck_data::blob::{BlobRef, BlobStore, MemBlobStore};
 use chuck_control::{AccountRecords, AccountService, AccountStatus, OwnerPurger, OwnerRecords, Role, Store};
+use chuck_data::notify::Target;
 use chuck_data::store::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -630,4 +631,69 @@ pub fn ids_are_opaque_and_never_reused(make: &Make) {
         nf(s.delete_rule("me", bad), "delete rule");
     }
     assert_eq!(s.list("me", &NoteQuery::default()).unwrap().len(), 3, "nothing was changed by any of them");
+}
+
+fn target(channel: &str, key: &str, data: &str) -> Target {
+    Target { channel: channel.into(), key: key.into(), data: data.into(), tz: "Europe/London".into() }
+}
+
+/// Notification targets, which reminders are due for someone who can be reached, the claim that stops two handlers
+/// delivering one reminder, and server settings.
+pub fn notify_records(make: &Make) {
+    let s = make();
+    // targets: replaced by key, kept per owner and channel, removable
+    assert!(s.targets("me").unwrap().is_empty());
+    s.put_target("me", &target("webpush", "https://push/1", "{\"a\":1}")).unwrap();
+    s.put_target("me", &target("webpush", "https://push/2", "{}")).unwrap();
+    s.put_target("me", &target("webpush", "https://push/1", "{\"a\":2}")).unwrap();
+    s.put_target("me", &target("email", "https://push/1", "{}")).unwrap();
+    s.put_target("you", &target("webpush", "https://push/1", "{\"a\":9}")).unwrap();
+    let mine = s.targets("me").unwrap();
+    assert_eq!(mine.len(), 3, "same channel and key replaces; another channel with that key is separate");
+    assert_eq!(mine.iter().find(|t| t.channel == "webpush" && t.key == "https://push/1").unwrap().data, "{\"a\":2}");
+    assert_eq!(s.targets("you").unwrap()[0].data, "{\"a\":9}");
+    assert!(!s.delete_target("me", "webpush", "nope").unwrap());
+    assert!(!s.delete_target("you", "email", "https://push/1").unwrap(), "not someone else's");
+    assert!(s.delete_target("me", "email", "https://push/1").unwrap());
+    assert_eq!(s.targets("me").unwrap().len(), 2);
+
+    // due reminders: only for owners with a target; not future, not done
+    let mk = |o: &str, body: &str, at: i64, repeat: &str| {
+        s.create(o, &NoteInput { body: body.into(), remind_at: Some(at), repeat: Some(repeat.into()), ..Default::default() }).unwrap()
+    };
+    let lonely = mk("nobody", "no target", 100, "");
+    let a = mk("me", "late", 300, "");
+    let b = mk("me", "earlier", 200, "daily");
+    let _future = mk("me", "future", 5000, "");
+    let done = mk("me", "done", 150, "");
+    s.update("me", &done.id, &NoteInput { body: "done".into(), reminder_done: Some(true), ..Default::default() }).unwrap();
+    let due = s.due_reminders(1000, 10).unwrap();
+    let ids: Vec<&str> = due.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, vec![b.id.as_str(), a.id.as_str()], "soonest first; not the future, finished or unreachable ones");
+    assert!(!ids.contains(&lonely.id.as_str()), "an owner nobody can reach is not listed");
+    assert!(!ids.contains(&done.id.as_str()));
+    assert_eq!((due[0].remind_at, due[0].repeat.as_deref(), due[0].owner.as_str()), (200, Some("daily"), "me"));
+    assert_eq!(due[1].repeat, None, "an empty repeat is none");
+    assert_eq!(s.due_reminders(1000, 1).unwrap().len(), 1);
+    assert_eq!(s.due_reminders(250, 10).unwrap().len(), 1, "only what is due by then");
+
+    // the claim: succeeds once; wrong owner, wrong time and finished reminders are refused
+    assert!(!s.advance_reminder("you", &b.id, 200, 300, false, 1000).unwrap());
+    assert!(!s.advance_reminder("me", &b.id, 199, 300, false, 1000).unwrap());
+    assert!(s.advance_reminder("me", &b.id, 200, 86_600, false, 1000).unwrap());
+    assert!(!s.advance_reminder("me", &b.id, 200, 86_600, false, 1000).unwrap(), "the second claim loses");
+    let moved = s.get("me", &b.id).unwrap();
+    assert_eq!((moved.remind_at, moved.reminder_done), (Some(86_600), false));
+    assert!(s.advance_reminder("me", &a.id, 300, 300, true, 1000).unwrap());
+    assert!(s.get("me", &a.id).unwrap().reminder_done);
+    assert!(s.due_reminders(1000, 10).unwrap().iter().all(|d| d.id != a.id && d.id != b.id));
+
+    // settings: the first value wins, and racing callers agree
+    assert_eq!(s.setting_or_init("k", &|| "first".into()).unwrap(), "first");
+    assert_eq!(s.setting_or_init("k", &|| "second".into()).unwrap(), "first");
+
+    // deleting an account's data takes its targets with it
+    s.purge_rows("me").unwrap();
+    assert!(s.targets("me").unwrap().is_empty());
+    assert_eq!(s.targets("you").unwrap().len(), 1);
 }

@@ -31,9 +31,15 @@ chuck-control = { path = "crates/chuck-control" }
 chuck-mgmt = { path = "crates/chuck-mgmt" }
 chuck-store-sqlite = { path = "crates/chuck-store-sqlite" }
 chuck-http = { path = "crates/chuck-http" }
+chuck-webpush = { path = "crates/chuck-webpush" }
 
 [dev-dependencies]
 chuck-testkit = { path = "crates/chuck-testkit" }
 rusqlite = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+p256 = { version = "0.13", features = ["ecdh"] }
+base64 = { workspace = true }
+rand_core = { version = "0.6", features = ["getrandom"] }

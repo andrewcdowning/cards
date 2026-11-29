@@ -19,6 +19,11 @@ const JS: &str = "text/javascript; charset=utf-8";
 
 pub const INDEX: &str = include_str!("../static/index.html");
 
+/// The service worker that shows push notifications. Served at `/sw.js`, outside `/assets/`, because a service worker can
+/// only control the paths at and below its own, and this one must cover the whole site. It is not an ES module and
+/// nothing imports it; the page registers it.
+pub const SERVICE_WORKER: &str = include_str!("../static/sw.js");
+
 pub const ASSETS: &[Asset] = &[
     Asset { name: "app.css", content_type: CSS, body: include_str!("../static/app.css") },
     Asset { name: "helpers.js", content_type: JS, body: include_str!("../static/helpers.js") },
@@ -31,6 +36,7 @@ pub const ASSETS: &[Asset] = &[
     Asset { name: "moving.js", content_type: JS, body: include_str!("../static/moving.js") },
     Asset { name: "feed.js", content_type: JS, body: include_str!("../static/feed.js") },
     Asset { name: "reminders.js", content_type: JS, body: include_str!("../static/reminders.js") },
+    Asset { name: "push.js", content_type: JS, body: include_str!("../static/push.js") },
     Asset { name: "app.js", content_type: JS, body: include_str!("../static/app.js") },
 ];
 
@@ -117,6 +123,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_service_worker_is_served_from_the_root_and_is_not_an_asset() {
+        assert!(find("sw.js").is_none(), "it must be served at /sw.js, not /assets/sw.js");
+        assert!(SERVICE_WORKER.starts_with("// "));
+        assert!(SERVICE_WORKER.contains("addEventListener(\"push\"") && SERVICE_WORKER.contains("showNotification"));
+        assert!(!SERVICE_WORKER.contains("import "), "a classic worker cannot import modules");
+        assert!(ASSETS.iter().any(|a| a.body.contains("register(\"/sw.js\")")), "something registers it");
     }
 
     #[test]

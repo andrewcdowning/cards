@@ -17,3 +17,4 @@ chuck-core = { path = "../chuck-core" }
 chuck-data = { path = "../chuck-data" }
 chuck-control = { path = "../chuck-control" }
 chuck-mgmt = { path = "../chuck-mgmt" }
+chuck-webpush = { path = "../chuck-webpush" }

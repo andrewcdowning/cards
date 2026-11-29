@@ -274,3 +274,13 @@ test("a picture can be attached to a new card and opened full size", async () =>
     fs.rmSync(file, { force: true });
   }
 });
+
+test("the page registers its service worker and offers to turn alerts on", async () => {
+  await open();
+  await page.waitForSelector('#notify[data-state="off"]', { timeout: 15000 });
+  assert.equal(await page.$eval("#notify", e => e.textContent), "Enable alerts");
+  assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.scope), URL_ + "/");
+  const r = await fetch(URL_ + "/sw.js");
+  assert.match(r.headers.get("content-type"), /javascript/);
+  assert.match(await r.text(), /showNotification/);
+});

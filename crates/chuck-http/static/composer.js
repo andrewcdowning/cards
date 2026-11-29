@@ -76,7 +76,7 @@ export function renderComposer(carry = {}) {
     kids = [ta];
     if (S.mode === "reminder") {
       extra = whenFields();
-      kids.push(extra.node, el("div", { className: "hint", textContent: "Reminders alert while Chuck is open in a browser tab." }));
+      kids.push(extra.node, el("div", { className: "hint", textContent: "Reminders alert while Chuck is open in a browser tab. Use Enable alerts (top right) to get them when it is closed." }));
     }
     composerText = () => ta.value;
   }

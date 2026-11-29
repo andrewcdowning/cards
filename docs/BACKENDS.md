@@ -7,7 +7,7 @@ and is the shortest worked example (about 500 lines, no SQL).
 
 ## What to implement
 
-Four traits, all over plain records. `Store` is implemented for you once a type has all four.
+Five traits, all over plain records. `Store` is implemented for you once a type has all five.
 
 | Trait | Crate | What it is for |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ Four traits, all over plain records. `Store` is implemented for you once a type 
 | `TagSource` | `chuck-data` | The plain questions tag suggestions ask: card text, rules, feedback, a per-owner version that changes when card text changes. |
 | `AccountRecords` | `chuck-control` | Account rows: get, insert-if-absent, update profile, set status, list, remove. |
 | `OwnerRecords` | `chuck-data` (re-exported by `chuck-control`) | What the data plane tells the control plane: usage counts, the names of the owner's files, and purging an owner. |
+| `NotifyRecords` | `chuck-data` | Where each person wants reminders sent (targets), which reminders are due for them, a compare-and-set to move one on, and server settings such as the push signing key. See `docs/REMINDERS.md`. |
 
 Then the glue, which is a few lines: `HasRecords` and `HasTagModel` on your store type, and inside `impl NoteStore for YourStore`
 the two macros `chuck_data::note_service_methods!();` and `chuck_data::tag_service_methods!();`. See the end of `mem.rs`.

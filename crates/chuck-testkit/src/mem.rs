@@ -11,6 +11,7 @@ use chuck_control::{AccountRecords, OwnerRecords, Usage};
 use chuck_core::domain::order::Slot;
 use chuck_data::blob::BlobRef;
 use chuck_data::cursor::After;
+use chuck_data::notify::{DueReminder, NotifyRecords, Target};
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::service::HasRecords;
 use chuck_data::store::*;
@@ -27,6 +28,10 @@ struct State {
     versions: HashMap<String, u64>,
     feedback: Vec<(String, FeedbackEvent)>,
     users: BTreeMap<String, User>,
+    /// (owner, target, order added)
+    targets: Vec<(String, Target, u64)>,
+    settings: BTreeMap<String, String>,
+    next_target: u64,
 }
 
 #[derive(Default)]
@@ -414,8 +419,95 @@ impl OwnerRecords for MemRecords {
         st.attachments.retain(|_, (o, _, _)| o != owner);
         st.rules.retain(|_, (o, _)| o != owner);
         st.feedback.retain(|(o, _)| o != owner);
+        st.targets.retain(|(o, _, _)| o != owner);
         *st.versions.entry(owner.to_string()).or_insert(0) += 1;
         Ok(())
+    }
+}
+
+impl NotifyRecords for MemRecords {
+    fn put_target(&self, owner: &str, t: &Target) -> Result<()> {
+        let mut st = chuck_core::sync::lock(&self.state);
+        if let Some(e) = st.targets.iter_mut().find(|(o, x, _)| o == owner && x.channel == t.channel && x.key == t.key) {
+            e.1 = t.clone();
+        } else {
+            st.next_target += 1;
+            let n = st.next_target;
+            st.targets.push((owner.to_string(), t.clone(), n));
+        }
+        Ok(())
+    }
+
+    fn targets(&self, owner: &str) -> Result<Vec<Target>> {
+        let st = chuck_core::sync::lock(&self.state);
+        Ok(st.targets.iter().filter(|(o, _, _)| o == owner).map(|(_, t, _)| t.clone()).collect())
+    }
+
+    fn delete_target(&self, owner: &str, channel: &str, key: &str) -> Result<bool> {
+        let mut st = chuck_core::sync::lock(&self.state);
+        let before = st.targets.len();
+        st.targets.retain(|(o, t, _)| !(o == owner && t.channel == channel && t.key == key));
+        Ok(st.targets.len() < before)
+    }
+
+    fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>> {
+        let st = chuck_core::sync::lock(&self.state);
+        let mut due: Vec<DueReminder> = st
+            .notes
+            .iter()
+            .filter(|(_, (o, r))| {
+                r.schedule.remind_at.map_or(false, |t| t <= now) && !r.schedule.reminder_done && st.targets.iter().any(|(to, _, _)| to == o)
+            })
+            .map(|(id, (o, r))| DueReminder {
+                owner: o.clone(),
+                id: id.clone(),
+                body: r.body.clone(),
+                remind_at: r.schedule.remind_at.unwrap_or(0),
+                repeat: r.schedule.repeat.clone().filter(|x| !x.is_empty()),
+            })
+            .collect();
+        due.sort_by(|a, b| (a.remind_at, &a.id).cmp(&(b.remind_at, &b.id)));
+        due.truncate(limit);
+        Ok(due)
+    }
+
+    fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool> {
+        let mut st = chuck_core::sync::lock(&self.state);
+        match st.notes.get_mut(id) {
+            Some((o, r)) if o == owner && r.schedule.remind_at == Some(expect_remind_at) && !r.schedule.reminder_done => {
+                r.schedule.remind_at = Some(remind_at);
+                r.schedule.reminder_done = done;
+                r.updated_at = now;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn setting_or_init(&self, key: &str, init: &dyn Fn() -> String) -> Result<String> {
+        let mut st = chuck_core::sync::lock(&self.state);
+        Ok(st.settings.entry(key.to_string()).or_insert_with(init).clone())
+    }
+}
+
+impl NotifyRecords for MemStore {
+    fn put_target(&self, owner: &str, t: &Target) -> Result<()> {
+        self.records.put_target(owner, t)
+    }
+    fn targets(&self, owner: &str) -> Result<Vec<Target>> {
+        self.records.targets(owner)
+    }
+    fn delete_target(&self, owner: &str, channel: &str, key: &str) -> Result<bool> {
+        self.records.delete_target(owner, channel, key)
+    }
+    fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>> {
+        self.records.due_reminders(now, limit)
+    }
+    fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool> {
+        self.records.advance_reminder(owner, id, expect_remind_at, remind_at, done, now)
+    }
+    fn setting_or_init(&self, key: &str, init: &dyn Fn() -> String) -> Result<String> {
+        self.records.setting_or_init(key, init)
     }
 }
 
