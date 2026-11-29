@@ -12,3 +12,6 @@ chuck-data = { path = "../chuck-data" }
 chuck-control = { path = "../chuck-control" }
 async-trait = { workspace = true }
 futures-channel = "0.3"
+
+[dev-dependencies]
+futures-executor = "0.3"

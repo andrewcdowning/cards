@@ -1278,9 +1278,9 @@ mod tests {
         .unwrap();
         drop(c);
         let s = SqliteStore::open(path.to_str().unwrap()).unwrap();
-        let bodies: Vec<String> = s.list("me", &NoteQuery::default()).unwrap().into_iter().map(|n| n.body).collect();
+        let bodies: Vec<String> = futures_executor::block_on(s.list("me", &NoteQuery::default())).unwrap().into_iter().map(|n| n.body).collect();
         assert_eq!(bodies, vec!["soon", "late", "new", "old"]);
-        assert_eq!(s.list("you", &NoteQuery::default()).unwrap().len(), 1);
+        assert_eq!(futures_executor::block_on(s.list("you", &NoteQuery::default())).unwrap().len(), 1);
         drop(s);
         let _ = std::fs::remove_file(&path);
     }
@@ -1298,7 +1298,7 @@ mod tests {
         .unwrap();
         drop(c);
         let s = SqliteStore::open(path.to_str().unwrap()).unwrap();
-        let ids: Vec<String> = s.list_accounts().unwrap().into_iter().map(|u| u.id).collect();
+        let ids: Vec<String> = futures_executor::block_on(s.list_accounts()).unwrap().into_iter().map(|u| u.id).collect();
         assert_eq!(ids, vec!["local".to_string(), "rules-only".to_string()]);
         drop(s);
         let _ = std::fs::remove_file(&path);

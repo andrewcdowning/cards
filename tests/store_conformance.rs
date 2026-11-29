@@ -11,7 +11,7 @@ fn make() -> Arc<dyn Store> {
 
 macro_rules! cases {
     ($($name:ident),* $(,)?) => {
-        $( #[test] fn $name() { c::$name(&make) } )*
+        $( #[tokio::test] async fn $name() { c::$name(&make).await } )*
         const LISTED: &[&str] = &[$(stringify!($name)),*];
     };
 }
@@ -23,7 +23,7 @@ fn every_conformance_case_is_listed() {
     let src = include_str!("../crates/chuck-testkit/src/conformance.rs");
     let defined: Vec<&str> = src
         .lines()
-        .filter_map(|l| l.strip_prefix("pub fn "))
+        .filter_map(|l| l.strip_prefix("pub async fn "))
         .filter_map(|l| l.split('(').next())
         .filter(|n| !n.starts_with("run_"))
         .collect();
@@ -36,7 +36,7 @@ fn every_conformance_case_is_listed() {
     }
 }
 
-#[test]
-fn run_all_runs_without_error() {
-    c::run_all(&make);
+#[tokio::test]
+async fn run_all_runs_without_error() {
+    c::run_all(&make).await;
 }

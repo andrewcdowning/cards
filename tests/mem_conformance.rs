@@ -12,7 +12,7 @@ fn make() -> Arc<dyn Store> {
 
 macro_rules! cases {
     ($($name:ident),* $(,)?) => {
-        $( #[test] fn $name() { c::$name(&make) } )*
+        $( #[tokio::test] async fn $name() { c::$name(&make).await } )*
         const LISTED: &[&str] = &[$(stringify!($name)),*];
     };
 }
@@ -42,7 +42,7 @@ cases!(
 #[test]
 fn every_case_runs_here() {
     let src = include_str!("../crates/chuck-testkit/src/conformance.rs");
-    for n in src.lines().filter_map(|l| l.strip_prefix("pub fn ")).filter_map(|l| l.split('(').next()) {
+    for n in src.lines().filter_map(|l| l.strip_prefix("pub async fn ")).filter_map(|l| l.split('(').next()) {
         if matches!(n, "run_all" | "run_notes") {
             continue;
         }
@@ -50,24 +50,23 @@ fn every_case_runs_here() {
     }
 }
 
-#[test]
-fn run_notes_passes() {
-    c::run_notes(&make);
+#[tokio::test]
+async fn run_notes_passes() {
+    c::run_notes(&make).await;
 }
 
-#[test]
-fn a_failed_unit_of_work_changes_nothing() {
-    use chuck::records::{NoteRecords, RecordTx};
-    use chuck::store::StoreError;
+#[tokio::test]
+async fn a_unit_of_work_that_is_not_committed_changes_nothing() {
+    use chuck::records::NoteRecords;
     let r = chuck_testkit::mem::MemRecords::new();
-    let out: Result<(), StoreError> = r.transact(|tx: &mut dyn RecordTx| {
-        tx.insert_rule("me", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "a", "b", 0)?;
-        Err(StoreError::Invalid("stop".into()))
-    });
-    assert!(out.is_err());
-    r.transact(|tx| {
-        assert!(tx.rules("me")?.is_empty(), "the rule written before the error was rolled back");
-        Ok(())
-    })
-    .unwrap();
+    {
+        let mut tx = r.begin().await.unwrap();
+        tx.insert_rule("me", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "a", "b", 0).await.unwrap();
+        // dropped here without commit, as happens when a later step fails and returns early
+    }
+    let mut tx = r.begin().await.unwrap();
+    assert!(tx.rules("me").await.unwrap().is_empty(), "the rule written before the drop was discarded");
+    tx.insert_rule("me", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "a", "b", 0).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(r.begin().await.unwrap().rules("me").await.unwrap().len(), 1, "a committed one stays");
 }
