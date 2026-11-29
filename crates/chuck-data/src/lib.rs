@@ -12,6 +12,7 @@ pub mod records;
 pub mod service;
 pub mod store;
 pub mod tagmodel;
+pub mod working_set;
 
 /// Re-exported so the macros in `service` and `tagmodel` resolve their paths through `$crate`.
 pub use chuck_core::tagging;

@@ -5,6 +5,13 @@ services, the HTTP edge and the command-line tools only ever see `chuck_control:
 (`crates/chuck-store-sqlite`); the in-memory backend in `crates/chuck-testkit/src/mem.rs` is another, shares no code with it,
 and is the shortest worked example (about 500 lines, no SQL).
 
+## Built in
+
+- `sqlite` (the default): one file, `CHUCK_DB`.
+- `dynamodb`: one table, `CHUCK_DYNAMODB_TABLE`; see [specs/dynamodb.md](specs/dynamodb.md). It is also the worked example of a
+  backend without queries of its own: it loads an owner's records into `chuck_data::working_set::WorkingSet`, which answers
+  every `RecordTx` question, and writes back only what changed.
+
 ## What to implement
 
 Five traits, all over plain records, and all async (`#[async_trait]`, so a backend can be held as `Arc<dyn Store>`). `Store` is implemented for you once a type has all five.
