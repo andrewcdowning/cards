@@ -7,7 +7,7 @@ pub mod cli;
 // library has always had, so `chuck::store::NoteStore` and `chuck::api::router` still work.
 pub use chuck_control as control;
 pub use chuck_core::{domain, export, media, tagging, zip};
-pub use chuck_data::{notify, blob, note_service_methods, owner, records, service, store, tag_service_methods, tagmodel};
+pub use chuck_data::{notify, blob, owner, records, service, store, tagmodel};
 pub use chuck_http::{api, auth};
 pub use chuck_mgmt as admin;
 pub use chuck_store_sqlite as sqlite;
@@ -182,7 +182,7 @@ pub async fn run(opts: Options) -> Result<(), String> {
     let mut channels = opts.channels;
     if opts.push {
         let subject = opts.push_subject;
-        let key = records.setting_or_init("webpush_vapid_key", &|| chuck_webpush::Vapid::generate(&subject).private_key()).map_err(|e| format!("push key: {e:?}"))?;
+        let key = records.setting_or_init("webpush_vapid_key", chuck_webpush::Vapid::generate(&subject).private_key()).await.map_err(|e| format!("push key: {e:?}"))?;
         let push = Arc::new(chuck_webpush::WebPush::new(chuck_webpush::Vapid::from_private_key(&key, &subject).map_err(|e| format!("push key: {e}"))?));
         state = state.with_webpush(push.clone());
         channels.push(push);
@@ -203,12 +203,10 @@ pub async fn run(opts: Options) -> Result<(), String> {
 fn spawn_reminder_sender(dispatcher: Arc<admin::reminders::ReminderDispatcher>, every: std::time::Duration) {
     tokio::spawn(async move {
         loop {
-            let d = dispatcher.clone();
-            match tokio::task::spawn_blocking(move || d.tick()).await {
-                Ok(Ok(r)) if r.delivered > 0 || r.targets_removed > 0 => println!("sent reminders: {} delivered, {} left, {} devices removed", r.delivered, r.left, r.targets_removed),
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => eprintln!("sending reminders failed: {e:?}"),
-                Err(e) => eprintln!("sending reminders failed: {e}"),
+            match dispatcher.tick().await {
+                Ok(r) if r.delivered > 0 || r.targets_removed > 0 => println!("sent reminders: {} delivered, {} left, {} devices removed", r.delivered, r.left, r.targets_removed),
+                Ok(_) => {}
+                Err(e) => eprintln!("sending reminders failed: {e:?}"),
             }
             tokio::time::sleep(every).await;
         }
@@ -221,12 +219,10 @@ fn spawn_sweeper(admin: Arc<admin::AdminService>, every: std::time::Duration) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(30).min(every)).await;
         loop {
-            let a = admin.clone();
-            match tokio::task::spawn_blocking(move || a.sweep_unattended(admin::SWEEP_GRACE_SECS)).await {
-                Ok(Ok(r)) if r.removed > 0 || r.failed > 0 => println!("swept unused files: {} removed, {} failed", r.removed, r.failed),
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => eprintln!("sweeping unused files failed: {e:?}"),
-                Err(e) => eprintln!("sweeping unused files failed: {e}"),
+            match admin.sweep_unattended(admin::SWEEP_GRACE_SECS).await {
+                Ok(r) if r.removed > 0 || r.failed > 0 => println!("swept unused files: {} removed, {} failed", r.removed, r.failed),
+                Ok(_) => {}
+                Err(e) => eprintln!("sweeping unused files failed: {e:?}"),
             }
             tokio::time::sleep(every).await;
         }
