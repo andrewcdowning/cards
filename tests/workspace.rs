@@ -14,6 +14,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("chuck-store-sqlite", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-testkit", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-webpush", &["chuck-data"]),
+    ("chuck-lambda", &["chuck-core", "chuck-data", "chuck-control", "chuck-http", "chuck-testkit"]),
     ("chuck-http", &["chuck-core", "chuck-data", "chuck-control", "chuck-mgmt", "chuck-webpush"]),
 ];
 
@@ -26,6 +27,7 @@ const FORBIDDEN: &[(&str, &[&str])] = &[
     ("chuck-store-sqlite", &["axum", "tokio", "ureq", "jsonwebtoken"]),
     ("chuck-testkit", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
     ("chuck-webpush", &["rusqlite", "axum", "tokio", "jsonwebtoken"]),
+    ("chuck-lambda", &["rusqlite"]),
     ("chuck-http", &["rusqlite"]),
 ];
 
