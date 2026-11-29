@@ -31,10 +31,13 @@ chuck-data = { path = "crates/chuck-data" }
 chuck-control = { path = "crates/chuck-control" }
 chuck-mgmt = { path = "crates/chuck-mgmt" }
 chuck-store-sqlite = { path = "crates/chuck-store-sqlite" }
+chuck-store-dynamodb = { path = "crates/chuck-store-dynamodb" }
 chuck-http = { path = "crates/chuck-http" }
 chuck-webpush = { path = "crates/chuck-webpush" }
 
 [dev-dependencies]
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-sts = "1"
 futures-util = "0.3"
 async-trait = { workspace = true }
 chuck-testkit = { path = "crates/chuck-testkit" }

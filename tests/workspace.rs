@@ -12,6 +12,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("chuck-control", &["chuck-core", "chuck-data"]),
     ("chuck-mgmt", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-store-sqlite", &["chuck-core", "chuck-data", "chuck-control"]),
+    ("chuck-store-dynamodb", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-testkit", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-webpush", &["chuck-core", "chuck-data"]),
     ("chuck-lambda", &["chuck-core", "chuck-data", "chuck-control", "chuck-http", "chuck-testkit"]),
@@ -25,6 +26,8 @@ const FORBIDDEN: &[(&str, &[&str])] = &[
     ("chuck-control", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
     ("chuck-mgmt", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
     ("chuck-store-sqlite", &["axum", "tokio", "ureq", "jsonwebtoken"]),
+    // the AWS SDK brings its own runtime pieces; the crate itself names none
+    ("chuck-store-dynamodb", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
     ("chuck-testkit", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
     ("chuck-webpush", &["rusqlite", "axum", "tokio", "jsonwebtoken"]),
     ("chuck-lambda", &["rusqlite"]),

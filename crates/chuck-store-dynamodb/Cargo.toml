@@ -1,0 +1,16 @@
+[package]
+name = "chuck-store-dynamodb"
+version = "0.1.0"
+edition = "2021"
+description = "DynamoDB storage backend for Chuck."
+publish = false
+rust-version = "1.88"
+
+[dependencies]
+chuck-core = { path = "../chuck-core" }
+chuck-data = { path = "../chuck-data" }
+chuck-control = { path = "../chuck-control" }
+async-trait = { workspace = true }
+futures-util = "0.3"
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-dynamodb = "1"

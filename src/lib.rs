@@ -62,12 +62,21 @@ impl Options {
             db: std::env::var("CHUCK_DB").unwrap_or_else(|_| "chuck.db".into()),
             addr: std::env::var("CHUCK_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into()),
             backend: std::env::var("CHUCK_STORE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_BACKEND.into()),
-            backends: std::collections::HashMap::from([(
-                DEFAULT_BACKEND.to_string(),
-                Arc::new(|o: &Options| -> Result<Arc<dyn control::Store>, String> {
-                    Ok(Arc::new(sqlite::SqliteStore::open(&o.db).map_err(|e| format!("open database {}: {e:?}", o.db))?))
-                }) as StoreFactory,
-            )]),
+            backends: std::collections::HashMap::from([
+                (
+                    DEFAULT_BACKEND.to_string(),
+                    Arc::new(|o: &Options| -> Result<Arc<dyn control::Store>, String> {
+                        Ok(Arc::new(sqlite::SqliteStore::open(&o.db).map_err(|e| format!("open database {}: {e:?}", o.db))?))
+                    }) as StoreFactory,
+                ),
+                (
+                    "dynamodb".to_string(),
+                    // reads CHUCK_DYNAMODB_TABLE and the usual AWS settings; see docs/specs/dynamodb.md
+                    Arc::new(|_: &Options| -> Result<Arc<dyn control::Store>, String> {
+                        Ok(Arc::new(chuck_store_dynamodb::DynamoStore::new(chuck_store_dynamodb::DynamoConfig::from_env()?)))
+                    }) as StoreFactory,
+                ),
+            ]),
             store: None,
             blobs: None,
             media_dir: std::env::var("CHUCK_MEDIA_DIR").ok().filter(|v| !v.is_empty()),

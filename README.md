@@ -6,7 +6,7 @@ Local-first capture app: notes with `#tags`, full-text search, date filters. Rus
     cargo test
     cargo run --example custom_auth   # shows plugging in your own auth
 
-Env: `CHUCK_DB` (db path), `CHUCK_STORE` (storage backend, default `sqlite`; see [docs/BACKENDS.md](docs/BACKENDS.md)), `CHUCK_ADDR` (bind address, default loopback), `CHUCK_AUTH` (auth providers, see [docs/AUTH.md](docs/AUTH.md)).
+Env: `CHUCK_DB` (db path), `CHUCK_STORE` (storage backend: `sqlite`, the default, or `dynamodb`; see [docs/BACKENDS.md](docs/BACKENDS.md)), `CHUCK_ADDR` (bind address, default loopback), `CHUCK_AUTH` (auth providers, see [docs/AUTH.md](docs/AUTH.md)).
 
 ## Cards
 
@@ -44,6 +44,7 @@ A Cargo workspace; the top-level `chuck` package is the binary and re-exports th
 | `crates/chuck-control` | Control plane: accounts, `Principal`, the account cache, deletion as a command |
 | `crates/chuck-mgmt` | Management plane: administration and the unused-file sweeper |
 | `crates/chuck-store-sqlite` | The SQLite backend, with numbered schema migrations |
+| `crates/chuck-store-dynamodb` | The DynamoDB backend: one table, one partition per owner (see `docs/specs/dynamodb.md`) |
 | `crates/chuck-http` | The HTTP edge: routers per plane, authentication providers, the page (`static/`: `index.html`, one stylesheet, ES modules loaded from `app.js`; browser tests in `e2e/`) |
 | `crates/chuck-webpush` | Browser push as a reminder delivery channel (message encryption, signing key, public-address-only connections) |
 | `crates/chuck-lambda` | Spike: the data plane behind API Gateway and Lambda (see `docs/specs/lambda-spike.md`) |

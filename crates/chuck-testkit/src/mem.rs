@@ -10,23 +10,20 @@
 use chuck_control::{AccountRecords, OwnerRecords, Usage};
 use chuck_core::domain::order::Slot;
 use chuck_data::blob::BlobRef;
-use chuck_data::cursor::After;
 use chuck_data::notify::{DueReminder, NotifyRecords, Target};
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::service::HasRecords;
 use chuck_data::store::*;
+use chuck_data::working_set::WorkingSet;
 use chuck_data::tagmodel::{FeedbackCount, HasTagModel, ModelCache, TagModelService, TagSource};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use async_trait::async_trait;
 use futures_util::lock::{Mutex, OwnedMutexGuard};
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
 struct State {
-    notes: BTreeMap<String, (String, NoteRecord)>,
-    /// (owner, position within the card, attachment); the card is `attachment.note_id`
-    attachments: BTreeMap<String, (String, i64, AttachmentRecord)>,
-    rules: BTreeMap<String, (String, Rule)>,
+    records: WorkingSet,
     versions: HashMap<String, u64>,
     feedback: Vec<(String, FeedbackEvent)>,
     users: BTreeMap<String, User>,
@@ -47,233 +44,12 @@ impl MemRecords {
     }
 }
 
-struct MemTx<'a> {
-    s: &'a mut State,
-    changed: HashSet<String>,
-}
-
-fn words(body: &str) -> Vec<String> {
-    body.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect()
-}
-
-fn display_order(a: &(String, &NoteRecord), b: &(String, &NoteRecord)) -> std::cmp::Ordering {
-    let (pa, pb) = (a.1.open_todos > 0, b.1.open_todos > 0);
-    pb.cmp(&pa)
-        .then(b.1.position.cmp(&a.1.position))
-        .then(b.0.cmp(&a.0))
-}
-
-impl MemTx<'_> {
-    fn full(&self, id: &str) -> Option<NoteRecord> {
-        let (_, rec) = self.s.notes.get(id)?;
-        let mut rec = rec.clone();
-        let mut atts: Vec<(i64, String, AttachmentRecord)> =
-            self.s.attachments.iter().filter(|(_, (_, _, a))| a.note_id == id).map(|(aid, (_, pos, a))| (*pos, aid.clone(), a.clone())).collect();
-        atts.sort_by_key(|(pos, aid, _)| (*pos, aid.clone()));
-        rec.attachments = atts.into_iter().map(|(_, _, a)| a).collect();
-        Some(rec)
-    }
-
-    fn mine(&self, owner: &str, id: &str) -> bool {
-        self.s.notes.get(id).is_some_and(|(o, _)| o == owner)
-    }
-}
-
-impl MemTx<'_> {
-    fn insert_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()> {
-        let id = n.id.clone();
-        let mut rec = n.clone();
-        rec.attachments = vec![];
-        rec.tags.sort();
-        self.s.notes.insert(id, (owner.to_string(), rec));
-        self.changed.insert(owner.to_string());
-        Ok(())
-    }
-
-    fn get_note(&mut self, owner: &str, id: &str) -> Result<Option<NoteRecord>> {
-        Ok(if self.mine(owner, id) { self.full(id) } else { None })
-    }
-
-    fn update_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()> {
-        if !self.mine(owner, &n.id) {
-            return Err(StoreError::NotFound);
-        }
-        let (_, rec) = self.s.notes.get_mut(&n.id).unwrap();
-        rec.body = n.body.clone();
-        rec.updated_at = n.updated_at;
-        rec.schedule = n.schedule.clone();
-        rec.open_todos = n.open_todos;
-        rec.tags = n.tags.clone();
-        rec.tags.sort();
-        self.changed.insert(owner.to_string());
-        Ok(())
-    }
-
-    fn set_tags(&mut self, owner: &str, id: &str, tags: &[String]) -> Result<()> {
-        if !self.mine(owner, id) {
-            return Err(StoreError::NotFound);
-        }
-        let (_, rec) = self.s.notes.get_mut(id).unwrap();
-        rec.tags = tags.to_vec();
-        rec.tags.sort();
-        rec.tags.dedup();
-        Ok(())
-    }
-
-    fn touch_note(&mut self, owner: &str, id: &str, updated_at: i64) -> Result<()> {
-        if self.mine(owner, id) {
-            self.s.notes.get_mut(id).unwrap().1.updated_at = updated_at;
-        }
-        Ok(())
-    }
-
-    fn delete_note(&mut self, owner: &str, id: &str) -> Result<bool> {
-        if !self.mine(owner, id) {
-            return Ok(false);
-        }
-        self.s.notes.remove(id);
-        self.s.attachments.retain(|_, (_, _, a)| a.note_id != id);
-        self.changed.insert(owner.to_string());
-        Ok(true)
-    }
-
-    fn query_notes(&mut self, owner: &str, q: &RecordQuery) -> Result<Vec<NoteRecord>> {
-        let mut hits: Vec<(String, &NoteRecord)> = self
-            .s
-            .notes
-            .iter()
-            .filter(|(_, (o, _))| o == owner)
-            .map(|(id, (_, r))| (id.clone(), r))
-            .filter(|(_, r)| {
-                let w = if q.terms.is_empty() { vec![] } else { words(&r.body) };
-                q.terms.iter().all(|t| {
-                    let t = t.to_lowercase();
-                    w.iter().any(|w| w.starts_with(&t))
-                }) && q.tag.as_ref().map_or(true, |t| r.tags.contains(t))
-                    && q.from.map_or(true, |f| r.created_at >= f)
-                    && q.to.map_or(true, |t| r.created_at <= t)
-                    && (!q.reminders_only || (r.schedule.remind_at.is_some() && !r.schedule.reminder_done))
-            })
-            .collect();
-        if q.reminders_only {
-            hits.sort_by_key(|(id, r)| (r.schedule.remind_at, id.clone()));
-        } else {
-            hits.sort_by(display_order);
-        }
-        if let Some(after) = &q.after {
-            hits.retain(|(id, r)| match after {
-                After::Reminder { at, id: aid } => (r.schedule.remind_at, id.as_str()) > (Some(*at), aid.as_str()),
-                After::Display { pinned, position, id: aid } => (r.open_todos > 0, r.position.as_str(), id.as_str()) < (*pinned, position.as_str(), aid.as_str()),
-            });
-        }
-        let skip = if q.after.is_some() { 0 } else { q.offset };
-        let ids: Vec<String> = hits.into_iter().map(|(id, _)| id).skip(skip).take(q.limit.unwrap_or(usize::MAX)).collect();
-        Ok(ids.into_iter().filter_map(|id| self.full(&id)).collect())
-    }
-
-    fn slot(&mut self, owner: &str, id: &str) -> Result<Option<Slot>> {
-        Ok(self.s.notes.get(id).filter(|(o, _)| o == owner).map(|(_, r)| Slot { pos: r.position.clone(), pinned: r.open_todos > 0, due: r.schedule.due_at }))
-    }
-
-    fn slots(&mut self, owner: &str) -> Result<Vec<(String, Slot)>> {
-        let mut all: Vec<(String, &NoteRecord)> = self.s.notes.iter().filter(|(_, (o, _))| o == owner).map(|(id, (_, r))| (id.clone(), r)).collect();
-        all.sort_by(display_order);
-        Ok(all.into_iter().map(|(id, r)| (id, Slot { pos: r.position.clone(), pinned: r.open_todos > 0, due: r.schedule.due_at })).collect())
-    }
-
-    fn set_position(&mut self, owner: &str, id: &str, position: &str) -> Result<()> {
-        if self.mine(owner, id) {
-            self.s.notes.get_mut(id).unwrap().1.position = position.to_string();
-        }
-        Ok(())
-    }
-
-    fn tag_counts(&mut self, owner: &str) -> Result<Vec<TagCount>> {
-        let mut counts: BTreeMap<String, i64> = BTreeMap::new();
-        for (_, (o, r)) in &self.s.notes {
-            if o == owner {
-                for t in &r.tags {
-                    *counts.entry(t.clone()).or_default() += 1;
-                }
-            }
-        }
-        let mut v: Vec<TagCount> = counts.into_iter().map(|(tag, count)| TagCount { tag, count }).collect();
-        v.sort_by(|a, b| b.count.cmp(&a.count).then(a.tag.cmp(&b.tag)));
-        Ok(v)
-    }
-
-    fn rules(&mut self, owner: &str) -> Result<Vec<Rule>> {
-        Ok(self.s.rules.values().filter(|(o, _)| o == owner).map(|(_, r)| r.clone()).collect())
-    }
-
-    fn insert_rule(&mut self, owner: &str, id: &str, pattern: &str, tag: &str, _created_at: i64) -> Result<Rule> {
-        let r = Rule { id: id.to_string(), pattern: pattern.to_string(), tag: tag.to_string() };
-        self.s.rules.insert(r.id.clone(), (owner.to_string(), r.clone()));
-        Ok(r)
-    }
-
-    fn delete_rule(&mut self, owner: &str, id: &str) -> Result<bool> {
-        if self.s.rules.get(id).is_some_and(|(o, _)| o == owner) {
-            self.s.rules.remove(id);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    fn count_attachments(&mut self, owner: &str, note_id: &str) -> Result<i64> {
-        Ok(self.s.attachments.values().filter(|(o, _, a)| o == owner && a.note_id == note_id).count() as i64)
-    }
-
-    fn insert_attachment(&mut self, owner: &str, id: &str, note_id: &str, a: &NewAttachment, _created_at: i64) -> Result<AttachmentRecord> {
-        if !self.mine(owner, note_id) {
-            return Err(StoreError::NotFound);
-        }
-        let pos = self.s.attachments.values().filter(|(_, _, a)| a.note_id == note_id).map(|(_, pos, _)| *pos + 1).max().unwrap_or(0);
-        let att = AttachmentRecord {
-            id: id.to_string(),
-            note_id: note_id.to_string(),
-            mime: a.mime.clone(),
-            bytes: a.bytes,
-            width: a.width,
-            height: a.height,
-            duration_ms: a.duration_ms,
-            name: a.name.clone(),
-            sha256: a.sha256.clone(),
-            file: a.file.clone(),
-            preview: None,
-        };
-        self.s.attachments.insert(id.to_string(), (owner.to_string(), pos, att.clone()));
-        Ok(att)
-    }
-
-    fn get_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
-        Ok(self.s.attachments.get(id).filter(|(o, _, _)| o == owner).map(|(_, _, a)| a.clone()))
-    }
-
-    fn set_thumb(&mut self, owner: &str, id: &str, preview: &BlobRef) -> Result<()> {
-        match self.s.attachments.get_mut(id) {
-            Some((o, _, a)) if o == owner => {
-                a.preview = Some(preview.clone());
-                Ok(())
-            }
-            _ => Err(StoreError::NotFound),
-        }
-    }
-
-    fn delete_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
-        if self.s.attachments.get(id).is_some_and(|(o, _, _)| o == owner) {
-            return Ok(self.s.attachments.remove(id).map(|(_, _, a)| a));
-        }
-        Ok(None)
-    }
-}
-
 #[async_trait]
 impl NoteRecords for MemRecords {
     async fn begin(&self) -> Result<Box<dyn RecordTx>> {
         let guard = self.state.clone().lock_owned().await;
         let work = guard.clone();
-        Ok(Box::new(MemTxHandle { guard, work, changed: HashSet::new() }))
+        Ok(Box::new(MemTxHandle { guard, work }))
     }
 }
 
@@ -282,147 +58,89 @@ impl NoteRecords for MemRecords {
 struct MemTxHandle {
     guard: OwnedMutexGuard<State>,
     work: State,
-    changed: HashSet<String>,
 }
 
 #[async_trait]
 impl RecordTx for MemTxHandle {
     async fn insert_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.insert_note(owner, n);
-        self.changed = t.changed;
-        r
+        self.work.records.insert_note(owner, n)
     }
 
     async fn get_note(&mut self, owner: &str, id: &str) -> Result<Option<NoteRecord>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.get_note(owner, id);
-        self.changed = t.changed;
-        r
+        self.work.records.get_note(owner, id)
     }
 
     async fn update_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.update_note(owner, n);
-        self.changed = t.changed;
-        r
+        self.work.records.update_note(owner, n)
     }
 
     async fn set_tags(&mut self, owner: &str, id: &str, tags: &[String]) -> Result<()> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.set_tags(owner, id, tags);
-        self.changed = t.changed;
-        r
+        self.work.records.set_tags(owner, id, tags)
     }
 
     async fn touch_note(&mut self, owner: &str, id: &str, updated_at: i64) -> Result<()> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.touch_note(owner, id, updated_at);
-        self.changed = t.changed;
-        r
+        self.work.records.touch_note(owner, id, updated_at)
     }
 
     async fn delete_note(&mut self, owner: &str, id: &str) -> Result<bool> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.delete_note(owner, id);
-        self.changed = t.changed;
-        r
+        self.work.records.delete_note(owner, id)
     }
 
     async fn query_notes(&mut self, owner: &str, q: &RecordQuery) -> Result<Vec<NoteRecord>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.query_notes(owner, q);
-        self.changed = t.changed;
-        r
+        self.work.records.query_notes(owner, q)
     }
 
     async fn slot(&mut self, owner: &str, id: &str) -> Result<Option<Slot>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.slot(owner, id);
-        self.changed = t.changed;
-        r
+        self.work.records.slot(owner, id)
     }
 
     async fn slots(&mut self, owner: &str) -> Result<Vec<(String, Slot)>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.slots(owner);
-        self.changed = t.changed;
-        r
+        self.work.records.slots(owner)
     }
 
     async fn set_position(&mut self, owner: &str, id: &str, position: &str) -> Result<()> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.set_position(owner, id, position);
-        self.changed = t.changed;
-        r
+        self.work.records.set_position(owner, id, position)
     }
 
     async fn tag_counts(&mut self, owner: &str) -> Result<Vec<TagCount>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.tag_counts(owner);
-        self.changed = t.changed;
-        r
+        self.work.records.tag_counts(owner)
     }
 
     async fn rules(&mut self, owner: &str) -> Result<Vec<Rule>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.rules(owner);
-        self.changed = t.changed;
-        r
+        self.work.records.rules(owner)
     }
 
     async fn insert_rule(&mut self, owner: &str, id: &str, pattern: &str, tag: &str, created_at: i64) -> Result<Rule> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.insert_rule(owner, id, pattern, tag, created_at);
-        self.changed = t.changed;
-        r
+        self.work.records.insert_rule(owner, id, pattern, tag, created_at)
     }
 
     async fn delete_rule(&mut self, owner: &str, id: &str) -> Result<bool> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.delete_rule(owner, id);
-        self.changed = t.changed;
-        r
+        self.work.records.delete_rule(owner, id)
     }
 
     async fn count_attachments(&mut self, owner: &str, note_id: &str) -> Result<i64> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.count_attachments(owner, note_id);
-        self.changed = t.changed;
-        r
+        self.work.records.count_attachments(owner, note_id)
     }
 
     async fn insert_attachment(&mut self, owner: &str, id: &str, note_id: &str, a: &NewAttachment, created_at: i64) -> Result<AttachmentRecord> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.insert_attachment(owner, id, note_id, a, created_at);
-        self.changed = t.changed;
-        r
+        self.work.records.insert_attachment(owner, id, note_id, a, created_at)
     }
 
     async fn get_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.get_attachment(owner, id);
-        self.changed = t.changed;
-        r
+        self.work.records.get_attachment(owner, id)
     }
 
     async fn set_thumb(&mut self, owner: &str, id: &str, preview: &BlobRef) -> Result<()> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.set_thumb(owner, id, preview);
-        self.changed = t.changed;
-        r
+        self.work.records.set_thumb(owner, id, preview)
     }
 
     async fn delete_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
-        let mut t = MemTx { s: &mut self.work, changed: std::mem::take(&mut self.changed) };
-        let r = t.delete_attachment(owner, id);
-        self.changed = t.changed;
-        r
+        self.work.records.delete_attachment(owner, id)
     }
 
     async fn commit(self: Box<Self>) -> Result<()> {
         let mut this = *self;
-        for owner in std::mem::take(&mut this.changed) {
+        for owner in std::mem::take(&mut this.work.records.changed) {
             *this.work.versions.entry(owner).or_insert(0) += 1;
         }
         *this.guard = this.work;
@@ -437,11 +155,11 @@ impl TagSource for MemRecords {
     }
 
     async fn bodies(&self, owner: &str) -> Result<Vec<String>> {
-        Ok(self.state.lock().await.notes.values().filter(|(o, _)| o == owner).map(|(_, r)| r.body.clone()).collect())
+        Ok(self.state.lock().await.records.notes.values().filter(|(o, _)| o == owner).map(|(_, r)| r.body.clone()).collect())
     }
 
     async fn rule_pairs(&self, owner: &str) -> Result<Vec<(String, String)>> {
-        Ok(self.state.lock().await.rules.values().filter(|(o, _)| o == owner).map(|(_, r)| (r.pattern.clone(), r.tag.clone())).collect())
+        Ok(self.state.lock().await.records.rules.values().filter(|(o, _)| o == owner).map(|(_, r)| (r.pattern.clone(), r.tag.clone())).collect())
     }
 
     async fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>> {
@@ -471,7 +189,7 @@ impl TagSource for MemRecords {
 
     async fn owners(&self) -> Result<Vec<(String, i64)>> {
         let mut counts: BTreeMap<String, i64> = BTreeMap::new();
-        for (o, _) in self.state.lock().await.notes.values() {
+        for (o, _) in self.state.lock().await.records.notes.values() {
             *counts.entry(o.clone()).or_default() += 1;
         }
         Ok(counts.into_iter().collect())
@@ -540,16 +258,16 @@ impl AccountRecords for MemRecords {
 impl OwnerRecords for MemRecords {
     async fn usage(&self, owner: &str) -> Result<Usage> {
         let st = self.state.lock().await;
-        let notes = st.notes.values().filter(|(o, _)| o == owner).count() as i64;
+        let notes = st.records.notes.values().filter(|(o, _)| o == owner).count() as i64;
         let (attachments, storage_bytes) =
-            st.attachments.values().filter(|(o, _, _)| o == owner).fold((0, 0), |(n, b), (_, _, a)| (n + 1, b + a.bytes));
+            st.records.attachments.values().filter(|(o, _, _)| o == owner).fold((0, 0), |(n, b), (_, _, a)| (n + 1, b + a.bytes));
         Ok(Usage { notes, attachments, storage_bytes })
     }
 
     async fn blob_keys(&self, owner: &str) -> Result<Vec<String>> {
         let st = self.state.lock().await;
         let mut keys: Vec<String> =
-            st.attachments.values().filter(|(o, _, _)| o == owner).flat_map(|(_, _, a)| std::iter::once(a.file.key().to_string()).chain(a.preview.as_ref().map(|p| p.key().to_string()))).collect();
+            st.records.attachments.values().filter(|(o, _, _)| o == owner).flat_map(|(_, _, a)| std::iter::once(a.file.key().to_string()).chain(a.preview.as_ref().map(|p| p.key().to_string()))).collect();
         keys.sort();
         keys.dedup();
         Ok(keys)
@@ -557,7 +275,7 @@ impl OwnerRecords for MemRecords {
 
     async fn all_blob_keys(&self) -> Result<Vec<String>> {
         let st = self.state.lock().await;
-        let mut keys: Vec<String> = st.attachments.values().flat_map(|(_, _, a)| std::iter::once(a.file.key().to_string()).chain(a.preview.as_ref().map(|p| p.key().to_string()))).collect();
+        let mut keys: Vec<String> = st.records.attachments.values().flat_map(|(_, _, a)| std::iter::once(a.file.key().to_string()).chain(a.preview.as_ref().map(|p| p.key().to_string()))).collect();
         keys.sort();
         keys.dedup();
         Ok(keys)
@@ -565,9 +283,9 @@ impl OwnerRecords for MemRecords {
 
     async fn purge_rows(&self, owner: &str) -> Result<()> {
         let mut st = self.state.lock().await;
-        st.notes.retain(|_, (o, _)| o != owner);
-        st.attachments.retain(|_, (o, _, _)| o != owner);
-        st.rules.retain(|_, (o, _)| o != owner);
+        st.records.notes.retain(|_, (o, _)| o != owner);
+        st.records.attachments.retain(|_, (o, _, _)| o != owner);
+        st.records.rules.retain(|_, (o, _)| o != owner);
         st.feedback.retain(|(o, _)| o != owner);
         st.targets.retain(|(o, _, _)| o != owner);
         *st.versions.entry(owner.to_string()).or_insert(0) += 1;
@@ -604,6 +322,7 @@ impl NotifyRecords for MemRecords {
     async fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>> {
         let st = self.state.lock().await;
         let mut due: Vec<DueReminder> = st
+            .records
             .notes
             .iter()
             .filter(|(_, (o, r))| {
@@ -624,7 +343,7 @@ impl NotifyRecords for MemRecords {
 
     async fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool> {
         let mut st = self.state.lock().await;
-        match st.notes.get_mut(id) {
+        match st.records.notes.get_mut(id) {
             Some((o, r)) if o == owner && r.schedule.remind_at == Some(expect_remind_at) && !r.schedule.reminder_done => {
                 r.schedule.remind_at = Some(remind_at);
                 r.schedule.reminder_done = done;
