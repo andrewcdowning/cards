@@ -35,6 +35,8 @@ chuck-http = { path = "crates/chuck-http" }
 chuck-webpush = { path = "crates/chuck-webpush" }
 
 [dev-dependencies]
+futures-util = "0.3"
+async-trait = { workspace = true }
 chuck-testkit = { path = "crates/chuck-testkit" }
 rusqlite = { workspace = true }
 tower = { version = "0.5", features = ["util"] }

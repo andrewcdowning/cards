@@ -4,49 +4,50 @@
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use chuck::blob::MemBlobStore;
-use chuck::records::{NoteRecords, RecordTx};
+use chuck::records::NoteRecords;
+use futures_util::FutureExt;
 use chuck::sqlite::SqliteStore;
-use chuck::store::{NoteInput, NoteStore, StoreError};
+use chuck::store::{NoteInput, NoteStore};
 use chuck::{api, auth::Authenticator};
 use chuck_testkit::mem::{MemRecords, MemStore};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-fn a_unit_of_work_that_panics_half_way<R: NoteRecords>(records: &R) {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let _ = records.transact(|tx: &mut dyn RecordTx| -> Result<(), StoreError> {
-            tx.insert_rule("me", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "half", "done", 0)?;
-            panic!("a request went wrong half way through");
-        });
-    }));
-    assert!(outcome.is_err(), "the closure panicked, as arranged");
+async fn a_unit_of_work_that_panics_half_way<R: NoteRecords>(records: &R) {
+    let work = async {
+        let mut tx = records.begin().await.unwrap();
+        tx.insert_rule("me", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "half", "done", 0).await.unwrap();
+        panic!("a request went wrong half way through");
+    };
+    let outcome = AssertUnwindSafe(work).catch_unwind().await;
+    assert!(outcome.is_err(), "the work panicked, as arranged");
 }
 
-fn rules<R: NoteRecords>(records: &R) -> usize {
-    records.transact(|tx| Ok(tx.rules("me")?.len())).unwrap()
+async fn rules<R: NoteRecords>(records: &R) -> usize {
+    records.begin().await.unwrap().rules("me").await.unwrap().len()
 }
 
-#[test]
-fn sqlite_keeps_working_after_a_panic_and_forgets_the_unfinished_work() {
+#[tokio::test]
+async fn sqlite_keeps_working_after_a_panic_and_forgets_the_unfinished_work() {
     let store = SqliteStore::open(":memory:").unwrap();
-    store.add_rule("me", "kept", "tag").unwrap();
-    a_unit_of_work_that_panics_half_way(&store);
-    assert_eq!(rules(&store), 1, "the half-written rule was rolled back, the earlier one is intact");
-    store.add_rule("me", "another", "tag").unwrap();
-    store.create("me", &NoteInput { body: "still works #fine".into(), ..Default::default() }).unwrap();
-    assert_eq!(store.list("me", &Default::default()).unwrap().len(), 1);
-    assert_eq!(store.suggest_tags("me", "works").unwrap().tagged_notes, 1, "tag suggestions work too");
+    store.add_rule("me", "kept", "tag").await.unwrap();
+    a_unit_of_work_that_panics_half_way(&store).await;
+    assert_eq!(rules(&store).await, 1, "the half-written rule was rolled back, the earlier one is intact");
+    store.add_rule("me", "another", "tag").await.unwrap();
+    store.create("me", &NoteInput { body: "still works #fine".into(), ..Default::default() }).await.unwrap();
+    assert_eq!(store.list("me", &Default::default()).await.unwrap().len(), 1);
+    assert_eq!(store.suggest_tags("me", "works").await.unwrap().tagged_notes, 1, "tag suggestions work too");
 }
 
-#[test]
-fn the_memory_backend_keeps_working_after_a_panic_and_forgets_the_unfinished_work() {
+#[tokio::test]
+async fn the_memory_backend_keeps_working_after_a_panic_and_forgets_the_unfinished_work() {
     let records = MemRecords::new();
-    a_unit_of_work_that_panics_half_way(&records);
-    assert_eq!(rules(&records), 0);
+    a_unit_of_work_that_panics_half_way(&records).await;
+    assert_eq!(rules(&records).await, 0);
     let store = MemStore::new();
-    store.add_rule("me", "kept", "tag").unwrap();
-    assert_eq!(store.rules("me").unwrap().len(), 1);
+    store.add_rule("me", "kept", "tag").await.unwrap();
+    assert_eq!(store.rules("me").await.unwrap().len(), 1);
 }
 
 /// Signs everyone in, but panics for the user called "boom".

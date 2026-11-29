@@ -25,25 +25,26 @@ struct Counting {
     reads: AtomicUsize,
 }
 
+#[async_trait::async_trait]
 impl AccountRecords for Counting {
-    fn account(&self, id: &str) -> chuck::store::Result<Option<User>> {
+    async fn account(&self, id: &str) -> chuck::store::Result<Option<User>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        self.inner.account(id)
+        self.inner.account(id).await
     }
-    fn insert_account_if_absent(&self, u: &User) -> chuck::store::Result<bool> {
-        self.inner.insert_account_if_absent(u)
+    async fn insert_account_if_absent(&self, u: &User) -> chuck::store::Result<bool> {
+        self.inner.insert_account_if_absent(u).await
     }
-    fn update_account_profile(&self, id: &str, n: Option<&str>, r: &str, l: Option<i64>) -> chuck::store::Result<()> {
-        self.inner.update_account_profile(id, n, r, l)
+    async fn update_account_profile(&self, id: &str, n: Option<&str>, r: &str, l: Option<i64>) -> chuck::store::Result<()> {
+        self.inner.update_account_profile(id, n, r, l).await
     }
-    fn set_account_status(&self, id: &str, s: &str) -> chuck::store::Result<bool> {
-        self.inner.set_account_status(id, s)
+    async fn set_account_status(&self, id: &str, s: &str) -> chuck::store::Result<bool> {
+        self.inner.set_account_status(id, s).await
     }
-    fn list_accounts(&self) -> chuck::store::Result<Vec<User>> {
-        self.inner.list_accounts()
+    async fn list_accounts(&self) -> chuck::store::Result<Vec<User>> {
+        self.inner.list_accounts().await
     }
-    fn remove_account(&self, id: &str) -> chuck::store::Result<bool> {
-        self.inner.remove_account(id)
+    async fn remove_account(&self, id: &str) -> chuck::store::Result<bool> {
+        self.inner.remove_account(id).await
     }
 }
 
@@ -51,39 +52,39 @@ fn parts(store: &Arc<MemStore>) -> (Arc<dyn AccountRecords>, Arc<dyn OwnerRecord
     (store.clone(), store.clone())
 }
 
-#[test]
-fn resolved_accounts_are_cached_but_changes_here_apply_at_once() {
+#[tokio::test]
+async fn resolved_accounts_are_cached_but_changes_here_apply_at_once() {
     let store = Arc::new(MemStore::new());
     let (accounts, records) = parts(&store);
     let counting = Arc::new(Counting { inner: accounts, reads: AtomicUsize::new(0) });
     let svc = AccountService::new(counting.clone(), Arc::new(OwnerPurger::new(records, Arc::new(MemBlobStore::new())))).with_cache_ttl(Duration::from_secs(60));
 
-    svc.resolve(&ident("ann")).unwrap();
+    svc.resolve(&ident("ann")).await.unwrap();
     let first = counting.reads.load(Ordering::SeqCst);
     for _ in 0..5 {
-        assert_eq!(svc.resolve(&ident("ann")).unwrap().status, AccountStatus::Active);
+        assert_eq!(svc.resolve(&ident("ann")).await.unwrap().status, AccountStatus::Active);
     }
     assert_eq!(counting.reads.load(Ordering::SeqCst), first, "five more requests did not read the account record");
 
-    svc.set_active("ann", false).unwrap();
-    assert_eq!(svc.resolve(&ident("ann")).unwrap().status, AccountStatus::Disabled, "disabling applies at once in this process");
-    svc.set_active("ann", true).unwrap();
-    assert_eq!(svc.resolve(&ident("ann")).unwrap().status, AccountStatus::Active);
+    svc.set_active("ann", false).await.unwrap();
+    assert_eq!(svc.resolve(&ident("ann")).await.unwrap().status, AccountStatus::Disabled, "disabling applies at once in this process");
+    svc.set_active("ann", true).await.unwrap();
+    assert_eq!(svc.resolve(&ident("ann")).await.unwrap().status, AccountStatus::Active);
 }
 
-#[test]
-fn a_change_made_elsewhere_applies_when_the_cache_expires() {
+#[tokio::test]
+async fn a_change_made_elsewhere_applies_when_the_cache_expires() {
     let store = Arc::new(MemStore::new());
     let (accounts, records) = parts(&store);
     let purger = || Arc::new(OwnerPurger::new(records.clone(), Arc::new(MemBlobStore::new())));
     let this_process = AccountService::new(accounts.clone(), purger()).with_cache_ttl(Duration::from_millis(80));
     let another_process = AccountService::new(accounts, purger());
 
-    assert_eq!(this_process.resolve(&ident("ann")).unwrap().status, AccountStatus::Active);
-    another_process.set_active("ann", false).unwrap();
-    assert_eq!(this_process.resolve(&ident("ann")).unwrap().status, AccountStatus::Active, "still cached");
+    assert_eq!(this_process.resolve(&ident("ann")).await.unwrap().status, AccountStatus::Active);
+    another_process.set_active("ann", false).await.unwrap();
+    assert_eq!(this_process.resolve(&ident("ann")).await.unwrap().status, AccountStatus::Active, "still cached");
     std::thread::sleep(Duration::from_millis(120));
-    assert_eq!(this_process.resolve(&ident("ann")).unwrap().status, AccountStatus::Disabled, "seen once the cache expires");
+    assert_eq!(this_process.resolve(&ident("ann")).await.unwrap().status, AccountStatus::Disabled, "seen once the cache expires");
 }
 
 /// A data plane whose purge fails until told otherwise.
@@ -92,41 +93,42 @@ struct Flaky {
     broken: AtomicBool,
 }
 
+#[async_trait::async_trait]
 impl OwnerData for Flaky {
-    fn usage(&self, owner: &str) -> chuck::store::Result<Usage> {
-        self.inner.usage(owner)
+    async fn usage(&self, owner: &str) -> chuck::store::Result<Usage> {
+        self.inner.usage(owner).await
     }
-    fn purge(&self, owner: &str) -> chuck::store::Result<()> {
+    async fn purge(&self, owner: &str) -> chuck::store::Result<()> {
         if self.broken.load(Ordering::SeqCst) {
             return Err(StoreError::Other("storage unavailable".into()));
         }
-        self.inner.purge(owner)
+        self.inner.purge(owner).await
     }
 }
 
-#[test]
-fn a_failed_delete_leaves_a_deleting_account_that_can_be_finished() {
+#[tokio::test]
+async fn a_failed_delete_leaves_a_deleting_account_that_can_be_finished() {
     let store = Arc::new(MemStore::new());
     let (accounts, records) = parts(&store);
     let flaky = Arc::new(Flaky { inner: OwnerPurger::new(records, Arc::new(MemBlobStore::new())), broken: AtomicBool::new(true) });
     let svc = AccountService::new(accounts, flaky.clone()).with_cache_ttl(Duration::ZERO);
-    svc.resolve(&ident("carol")).unwrap();
-    store.create("carol", &NoteInput { body: "carol's card".into(), ..Default::default() }).unwrap();
+    svc.resolve(&ident("carol")).await.unwrap();
+    store.create("carol", &NoteInput { body: "carol's card".into(), ..Default::default() }).await.unwrap();
 
-    assert!(svc.delete("carol").is_err());
-    assert_eq!(svc.get("carol").unwrap().status, "deleting", "the account stays, marked deleting");
-    assert_eq!(svc.resolve(&ident("carol")).unwrap().status, AccountStatus::Deleting, "and is refused meanwhile");
-    assert!(matches!(svc.set_active("carol", true), Err(StoreError::Conflict(_))), "it cannot be re-enabled half way");
-    assert_eq!(store.list("carol", &Default::default()).unwrap().len(), 1, "nothing was lost by the failure");
+    assert!(svc.delete("carol").await.is_err());
+    assert_eq!(svc.get("carol").await.unwrap().status, "deleting", "the account stays, marked deleting");
+    assert_eq!(svc.resolve(&ident("carol")).await.unwrap().status, AccountStatus::Deleting, "and is refused meanwhile");
+    assert!(matches!(svc.set_active("carol", true).await, Err(StoreError::Conflict(_))), "it cannot be re-enabled half way");
+    assert_eq!(store.list("carol", &Default::default()).await.unwrap().len(), 1, "nothing was lost by the failure");
 
     flaky.broken.store(false, Ordering::SeqCst);
-    svc.delete("carol").unwrap();
-    assert!(matches!(svc.get("carol"), Err(StoreError::NotFound)));
-    assert!(store.list("carol", &Default::default()).unwrap().is_empty());
+    svc.delete("carol").await.unwrap();
+    assert!(matches!(svc.get("carol").await, Err(StoreError::NotFound)));
+    assert!(store.list("carol", &Default::default()).await.unwrap().is_empty());
 }
 
-#[test]
-fn old_databases_learn_the_deleting_status() {
+#[tokio::test]
+async fn old_databases_learn_the_deleting_status() {
     let path = std::env::temp_dir().join(format!("chuck-deleting-migrate-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let p = path.to_str().unwrap();
@@ -143,10 +145,10 @@ fn old_databases_learn_the_deleting_status() {
         .unwrap();
     }
     let s = SqliteStore::open(p).unwrap();
-    let old = s.account("old").unwrap().unwrap();
+    let old = s.account("old").await.unwrap().unwrap();
     assert_eq!((old.display_name.as_deref(), old.role.as_str(), old.status.as_str(), old.created_at, old.last_seen_at), (Some("Old User"), "admin", "disabled", 5, Some(6)));
-    assert!(s.set_account_status("old", "deleting").unwrap());
-    assert_eq!(s.account("old").unwrap().unwrap().status, "deleting");
+    assert!(s.set_account_status("old", "deleting").await.unwrap());
+    assert_eq!(s.account("old").await.unwrap().unwrap().status, "deleting");
     drop(s);
     SqliteStore::open(p).unwrap(); // opening again does not rebuild or fail
     let _ = std::fs::remove_file(&path);
@@ -200,11 +202,11 @@ async fn refused_accounts_are_turned_away_before_the_body_is_read(backend: &str)
     let (s, m) = send(&router, "POST", "/api/admin/users/status", "ann", "not json").await;
     assert_eq!((s, m.contains("administrators only")), (StatusCode::FORBIDDEN, true));
 
-    store.set_account_status("ann", "disabled").unwrap();
+    store.set_account_status("ann", "disabled").await.unwrap();
     let (s, m) = send(&router, "POST", "/api/notes", "ann", "not json").await;
     assert_eq!((s, m.contains("this account is disabled")), (StatusCode::UNAUTHORIZED, true));
 
-    store.set_account_status("ann", "deleting").unwrap();
+    store.set_account_status("ann", "deleting").await.unwrap();
     let (s, m) = send(&router, "POST", "/api/notes", "ann", "not json").await;
     assert_eq!((s, m.contains("being deleted")), (StatusCode::UNAUTHORIZED, true));
     let (s, _) = send(&router, "DELETE", "/api/me", "ann", r#"{"confirm":"ann"}"#).await;
@@ -215,7 +217,7 @@ async fn the_admin_screen_shows_deleting_accounts_and_deleting_finishes_them(bac
     let (router, store) = app(Arc::new(AtomicUsize::new(0)), backend);
     send(&router, "POST", "/api/notes", "ann", r#"{"body":"ann's card"}"#).await;
     send(&router, "GET", "/api/me", "root", "").await;
-    store.set_account_status("ann", "deleting").unwrap(); // as left by a delete that failed half way
+    store.set_account_status("ann", "deleting").await.unwrap(); // as left by a delete that failed half way
     let (_, list) = send(&router, "GET", "/api/admin/users", "root", "").await;
     assert!(list.contains("\"status\":\"deleting\"") && list.contains("\"notes\":1"), "{list}");
     // enabling it half way is a conflict with its state, reported as 409

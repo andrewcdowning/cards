@@ -279,6 +279,7 @@ dependencies = [
 name = "chuck"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64",
  "chrono",
@@ -291,6 +292,7 @@ dependencies = [
  "chuck-store-sqlite",
  "chuck-testkit",
  "chuck-webpush",
+ "futures-util",
  "http-body-util",
  "p256",
  "rand_core",
