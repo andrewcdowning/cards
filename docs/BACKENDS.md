@@ -30,7 +30,8 @@ Every method is async and none may block the executor. How you do that is your c
   closures with a one-shot reply (`futures-channel`). A unit of work is a session on that thread: while it is open the thread
   serves only it, which is the same serialisation a mutex gave, without holding a lock across an `await`. See
   `chuck-store-sqlite`.
-- **Anything else blocking**: `chuck_core::blocking::run(f)` runs a closure on its own thread and returns a future.
+- **Anything else blocking**: `chuck_core::blocking::run(f)` runs a closure on a bounded shared pool of threads and returns a
+  future. The pool's size is `CHUCK_BLOCKING_THREADS` (default 32); work beyond it waits its turn.
 
 The lower crates have no async runtime (no tokio); `tests/workspace.rs` checks. The services never hold a unit of work open
 while waiting on files or the network, because a backend may serve only one at a time.

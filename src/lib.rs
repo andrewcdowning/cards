@@ -49,6 +49,9 @@ pub struct Options {
     pub push_interval: Option<std::time::Duration>,
     /// Extra ways of telling people about reminders, beside browser push. See `with_channel`.
     pub channels: Vec<Arc<dyn notify::Channel>>,
+    /// Most threads for blocking work: file reads and writes, address checks, push deliveries (`CHUCK_BLOCKING_THREADS`,
+    /// default 32). Work beyond that waits its turn.
+    pub blocking_threads: usize,
 }
 
 impl Options {
@@ -84,6 +87,7 @@ impl Options {
                 None => Some(std::time::Duration::from_secs(30)),
             },
             channels: Vec::new(),
+            blocking_threads: std::env::var("CHUCK_BLOCKING_THREADS").ok().and_then(|v| v.trim().parse().ok()).filter(|n: &usize| *n > 0).unwrap_or(chuck_core::blocking::DEFAULT_THREADS),
         }
     }
 
@@ -149,6 +153,9 @@ impl Options {
 pub const DEFAULT_BACKEND: &str = "sqlite";
 
 pub async fn run(opts: Options) -> Result<(), String> {
+    if !chuck_core::blocking::configure(opts.blocking_threads) {
+        eprintln!("note: the blocking pool was already in use; CHUCK_BLOCKING_THREADS={} is ignored", opts.blocking_threads);
+    }
     let store = opts.open_store()?;
     let blobs: Arc<dyn blob::BlobStore> = match opts.blobs {
         Some(b) => b,

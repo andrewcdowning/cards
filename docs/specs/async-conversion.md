@@ -68,6 +68,7 @@ Everything below the HTTP edge changes in one step, because a trait and its impl
 
 - **A transaction held across a slow await** blocks other requests behind it (as the mutex does today). Services must not wait on
   files or the network between `begin` and `commit`; the media service already stores files first and records them after.
-- **Thread per blocking call** is simple and fine for a local server; a busy server would want a bounded pool. Not needed yet.
+- **Blocking calls** run on a bounded pool (`chuck_core::blocking`, `CHUCK_BLOCKING_THREADS`, default 32): threads start on
+  demand, end after a minute idle, and work beyond the limit queues in order. It started as a thread per call.
 - **Size.** About 100 trait methods, seven crates and 15 test files change together, so the branch is red until the last step.
   It is built on a branch and reviewed as one PR.
