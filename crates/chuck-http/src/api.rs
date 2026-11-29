@@ -81,19 +81,19 @@ async fn require_principal(axum::extract::State(s): axum::extract::State<AppStat
     if !path.starts_with("/api/") {
         return next.run(req).await;
     }
-    // Authentication may fetch signing keys over the network, and the account may be read or created, so this runs on a
-    // blocking thread.
-    let (auth, accounts, headers) = (s.auth.clone(), s.accounts.clone(), req.headers().clone());
-    let found = tokio::task::spawn_blocking(move || -> chuck_data::store::Result<Option<Principal>> {
-        let Some(who) = auth.identity(&headers) else { return Ok(None) };
-        accounts.resolve(&who).map(Some)
-    })
-    .await;
-    let principal = match found {
+    // Authentication may fetch signing keys over the network (a blocking call), so it runs off the executor; reading or creating
+    // the account is async.
+    let (auth, headers) = (s.auth.clone(), req.headers().clone());
+    let who = match chuck_core::blocking::run(move || auth.identity(&headers)).await {
+        Ok(w) => w,
         Err(e) => return ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
-        Ok(Err(e)) => return ApiError::from(e).into_response(),
-        Ok(Ok(None)) => return ApiError(StatusCode::UNAUTHORIZED, "unauthorized".into()).into_response(),
-        Ok(Ok(Some(p))) => p,
+    };
+    let principal = match who {
+        None => return ApiError(StatusCode::UNAUTHORIZED, "unauthorized".into()).into_response(),
+        Some(w) => match s.accounts.resolve(&w).await {
+            Ok(p) => p,
+            Err(e) => return ApiError::from(e).into_response(),
+        },
     };
     match principal.status {
         AccountStatus::Active => {}
@@ -257,13 +257,6 @@ impl From<StoreError> for ApiError {
     }
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> chuck_data::store::Result<T> + Send + 'static) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(Into::into)
-}
-
 /// `allow_empty`: a card may have no text when it holds media.
 fn validate(mut i: NoteInput, allow_empty: bool) -> Result<NoteInput, ApiError> {
     i.body = input::checked_body(&i.body, i.repeat.as_deref(), allow_empty).map_err(|e| match e {
@@ -284,7 +277,7 @@ async fn create(State(s): State<AppState>, Authed(p): Authed, Query(q): Query<Cr
     let o = p.id.clone();
     let input = validate(b, q.media.unwrap_or(false))?;
     let st = s.store.clone();
-    let n = blocking(move || st.create(&o, &input)).await?;
+    let n = st.create(&o, &input).await?;
     Ok((StatusCode::CREATED, Json(n)))
 }
 
@@ -293,24 +286,24 @@ async fn update(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<Str
     let st = s.store.clone();
     let has_media = {
         let (st, o, id) = (st.clone(), o.clone(), id.clone());
-        !blocking(move || st.get(&o, &id)).await?.attachments.is_empty()
+        !st.get(&o, &id).await?.attachments.is_empty()
     };
     let input = validate(b, has_media)?;
-    Ok(Json(blocking(move || st.update(&o, &id, &input)).await?))
+    Ok(Json(st.update(&o, &id, &input).await?))
 }
 
 async fn remove(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<String>) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
     // The files go with the card's last use; the sweeper deletes them once nothing refers to them.
-    blocking(move || st.delete(&o, &id)).await?;
+    st.delete(&o, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list(State(s): State<AppState>, Authed(p): Authed, Query(q): Query<NoteQuery>) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    Ok(Json(blocking(move || st.list_page(&o, &q)).await?))
+    Ok(Json(st.list_page(&o, &q).await?))
 }
 
 /// The most devices one account can ask to be told on.
@@ -342,16 +335,16 @@ async fn push_subscribe(State(s): State<AppState>, Authed(p): Authed, Json(b): J
         return Err(ApiError(StatusCode::BAD_REQUEST, "unknown time zone".into()));
     }
     let (o, st) = (p.id.clone(), s.store.clone());
-    blocking(move || {
-        // checking the address resolves its name, which can take a moment
-        let t = w.target_from_subscription(&b.endpoint, &b.keys.p256dh, &b.keys.auth, &b.tz).map_err(StoreError::Invalid)?;
-        let existing = st.targets(&o)?;
-        if existing.len() >= MAX_PUSH_TARGETS && !existing.iter().any(|x| x.channel == t.channel && x.key == t.key) {
-            return Err(StoreError::Invalid(format!("at most {MAX_PUSH_TARGETS} devices can be signed up for alerts; remove one first")));
-        }
-        st.put_target(&o, &t)
-    })
-    .await?;
+    // checking the address resolves its name, which blocks for a moment, so it runs off the executor
+    let t = chuck_core::blocking::run(move || w.target_from_subscription(&b.endpoint, &b.keys.p256dh, &b.keys.auth, &b.tz))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(StoreError::Invalid)?;
+    let existing = st.targets(&o).await?;
+    if existing.len() >= MAX_PUSH_TARGETS && !existing.iter().any(|x| x.channel == t.channel && x.key == t.key) {
+        return Err(StoreError::Invalid(format!("at most {MAX_PUSH_TARGETS} devices can be signed up for alerts; remove one first")).into());
+    }
+    st.put_target(&o, &t).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -362,14 +355,14 @@ struct PushUnsubscribeInput {
 
 async fn push_unsubscribe(State(s): State<AppState>, Authed(p): Authed, Json(b): Json<PushUnsubscribeInput>) -> Result<impl IntoResponse, ApiError> {
     let (o, st) = (p.id.clone(), s.store.clone());
-    blocking(move || st.delete_target(&o, chuck_webpush::CHANNEL, &b.endpoint)).await?;
+    st.delete_target(&o, chuck_webpush::CHANNEL, &b.endpoint).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn tags(State(s): State<AppState>, Authed(p): Authed) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    Ok(Json(serde_json::json!({ "tags": blocking(move || st.tags(&o)).await? })))
+    Ok(Json(serde_json::json!({ "tags": st.tags(&o).await? })))
 }
 
 #[derive(Deserialize)]
@@ -381,7 +374,7 @@ async fn suggest(State(s): State<AppState>, Authed(p): Authed, Json(b): Json<Sug
     let o = p.id.clone();
     let text: String = b.text.chars().take(MAX_BODY).collect();
     let st = s.store.clone();
-    Ok(Json(blocking(move || st.suggest_tags(&o, &text)).await?))
+    Ok(Json(st.suggest_tags(&o, &text).await?))
 }
 
 #[derive(Deserialize)]
@@ -402,14 +395,14 @@ async fn suggestion_feedback(State(s): State<AppState>, Authed(p): Authed, Json(
     };
     let confidence = b.confidence.filter(|c| c.is_finite()).unwrap_or(0.0);
     let st = s.store.clone();
-    blocking(move || st.record_suggestion_feedback(&o, &tag, accepted, confidence)).await?;
+    st.record_suggestion_feedback(&o, &tag, accepted, confidence).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn rules(State(s): State<AppState>, Authed(p): Authed) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    Ok(Json(serde_json::json!({ "rules": blocking(move || st.rules(&o)).await? })))
+    Ok(Json(serde_json::json!({ "rules": st.rules(&o).await? })))
 }
 
 async fn add_rule(State(s): State<AppState>, Authed(p): Authed, Json(b): Json<RuleInput>) -> Result<impl IntoResponse, ApiError> {
@@ -420,21 +413,21 @@ async fn add_rule(State(s): State<AppState>, Authed(p): Authed, Json(b): Json<Ru
     }
     let tag = normalize_tag(&b.tag).ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid tag name".into()))?;
     let st = s.store.clone();
-    let r = blocking(move || st.add_rule(&o, &pattern, &tag)).await?;
+    let r = st.add_rule(&o, &pattern, &tag).await?;
     Ok((StatusCode::CREATED, Json(r)))
 }
 
 async fn delete_rule(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<String>) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    blocking(move || st.delete_rule(&o, &id)).await?;
+    st.delete_rule(&o, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn apply_rules(State(s): State<AppState>, Authed(p): Authed) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    let changed = blocking(move || st.apply_rules(&o)).await?;
+    let changed = st.apply_rules(&o).await?;
     Ok(Json(serde_json::json!({ "changed": changed })))
 }
 
@@ -442,19 +435,16 @@ async fn apply_rules(State(s): State<AppState>, Authed(p): Authed) -> Result<imp
 async fn export(State(s): State<AppState>, Authed(p): Authed, Query(mut q): Query<NoteQuery>) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    let notes = blocking(move || {
-        let mut all = Vec::new();
-        loop {
-            q.limit = Some(200);
-            let page = st.list_page(&o, &q)?;
-            all.extend(page.notes);
-            match page.next {
-                Some(c) => q.after = Some(c),
-                None => return Ok(all),
-            }
+    let mut notes = Vec::new();
+    loop {
+        q.limit = Some(200);
+        let page = st.list_page(&o, &q).await?;
+        notes.extend(page.notes);
+        match page.next {
+            Some(c) => q.after = Some(c),
+            None => break,
         }
-    })
-    .await?;
+    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let body = chuck_core::export::to_markdown(&notes, now);
     let disposition = format!("attachment; filename=\"chuck-export-{}.md\"", chuck_core::export::fmt_date(now));
@@ -506,9 +496,7 @@ struct AttachQuery {
 async fn add_attachment(State(s): State<AppState>, Authed(p): Authed, Path(note_id): Path<String>, Query(q): Query<AttachQuery>, body: Bytes) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let (st, blobs) = (s.store.clone(), s.blobs.clone());
-    let res = tokio::task::spawn_blocking(move || MediaService::new(&*st, &*blobs).add(&o, &note_id, &body, q.name, q.duration_ms))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let res = MediaService::new(&*st, &*blobs).add(&o, &note_id, &body, q.name, q.duration_ms).await?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
@@ -516,9 +504,7 @@ async fn add_attachment(State(s): State<AppState>, Authed(p): Authed, Path(note_
 async fn put_thumb(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<String>, body: Bytes) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let (st, blobs) = (s.store.clone(), s.blobs.clone());
-    tokio::task::spawn_blocking(move || MediaService::new(&*st, &*blobs).set_preview(&o, &id, &body))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    MediaService::new(&*st, &*blobs).set_preview(&o, &id, &body).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -536,9 +522,7 @@ async fn get_media(State(s): State<AppState>, Authed(p): Authed, h: HeaderMap, P
     let wanted_v = q.v.clone();
     let (st, blobs) = (s.store.clone(), s.blobs.clone());
     let want_preview = q.thumb.unwrap_or(false);
-    let file = tokio::task::spawn_blocking(move || MediaService::new(&*st, &*blobs).read(&o, &id, want_preview))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let file = MediaService::new(&*st, &*blobs).read(&o, &id, want_preview).await?;
     let (a, bytes, is_thumb) = (file.attachment, file.bytes, file.preview);
     let etag = format!("\"{}{}\"", a.v, if is_thumb { "-t" } else { "" });
     // Long caching only when the URL names the current version; anything else must be checked with the server, so a
@@ -586,7 +570,7 @@ async fn get_media(State(s): State<AppState>, Authed(p): Authed, h: HeaderMap, P
 async fn delete_media(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<String>) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let (st, blobs) = (s.store.clone(), s.blobs.clone());
-    blocking(move || MediaService::new(&*st, &*blobs).delete(&o, &id)).await?;
+    MediaService::new(&*st, &*blobs).delete(&o, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -601,7 +585,7 @@ struct MoveInput {
 async fn move_note(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<String>, Json(b): Json<MoveInput>) -> Result<impl IntoResponse, ApiError> {
     let o = p.id.clone();
     let st = s.store.clone();
-    Ok(Json(blocking(move || st.move_note(&o, &id, b.prev.as_deref(), b.next.as_deref())).await?))
+    Ok(Json(st.move_note(&o, &id, b.prev.as_deref(), b.next.as_deref()).await?))
 }
 
 /// One byte range from a Range header: `bytes=a-b`, `bytes=a-` or `bytes=-n`. Several ranges are answered with the
@@ -650,7 +634,7 @@ mod range_tests {
 
 async fn me(State(s): State<AppState>, Authed(p): Authed) -> Result<impl IntoResponse, ApiError> {
     let accounts = s.accounts.clone();
-    Ok(Json(blocking(move || accounts.get(&p.id)).await?))
+    Ok(Json(accounts.get(&p.id).await?))
 }
 
 /// Everything the account owns, as one ZIP: notes (JSON and Markdown), tag rules, suggestion feedback, and the original
@@ -659,12 +643,12 @@ async fn export_me(State(s): State<AppState>, Authed(p): Authed) -> Result<impl 
     const MAX_FILES_BYTES: i64 = 1 << 30;
     let o = p.id.clone();
     let (st, blobs) = (s.store.clone(), s.blobs.clone());
-    let (zip, date) = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, String), ApiError> {
+    let (zip, date) = async {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         let mut notes = Vec::new();
         let mut q = NoteQuery { limit: Some(200), ..Default::default() };
         loop {
-            let page = st.list_page(&o, &q)?;
+            let page = st.list_page(&o, &q).await?;
             notes.extend(page.notes);
             match page.next {
                 Some(c) => q.after = Some(c),
@@ -683,20 +667,19 @@ async fn export_me(State(s): State<AppState>, Authed(p): Authed) -> Result<impl 
         ).as_bytes(), now).map_err(zerr)?;
         z.add("notes.json", &pretty(&notes), now).map_err(zerr)?;
         z.add("notes.md", chuck_core::export::to_markdown(&notes, now).as_bytes(), now).map_err(zerr)?;
-        z.add("rules.json", &pretty(&st.rules(&o)?), now).map_err(zerr)?;
-        z.add("suggestion-feedback.json", &pretty(&st.feedback_events(&o)?), now).map_err(zerr)?;
+        z.add("rules.json", &pretty(&st.rules(&o).await?), now).map_err(zerr)?;
+        z.add("suggestion-feedback.json", &pretty(&st.feedback_events(&o).await?), now).map_err(zerr)?;
         for a in notes.iter().flat_map(|n| n.attachments.iter()) {
-            let bytes = MediaService::new(&*st, &*blobs).read(&o, &a.id, false).map_err(|e| match e {
+            let bytes = MediaService::new(&*st, &*blobs).read(&o, &a.id, false).await.map_err(|e| match e {
                 MediaFailure::FileMissing => ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("reading file {}: it is missing", a.id)),
                 other => other.into(),
             })?.bytes;
             let name = clean_name(a.name.clone()).unwrap_or_else(|| "file".into());
             z.add(&format!("attachments/{}-{}", a.id, name.replace('/', "_")), &bytes, now).map_err(zerr)?;
         }
-        Ok((z.finish().map_err(zerr)?, chuck_core::export::fmt_date(now)))
-    })
-    .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+        Ok::<_, ApiError>((z.finish().map_err(zerr)?, chuck_core::export::fmt_date(now)))
+    }
+    .await?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/zip".to_string()),
@@ -730,13 +713,13 @@ async fn delete_me(State(s): State<AppState>, Authed(p): Authed, Json(b): Json<C
 /// plane, and only then removes the account record).
 async fn erase_account(s: &AppState, id: &str) -> Result<(), ApiError> {
     let (accounts, id) = (s.accounts.clone(), id.to_string());
-    blocking(move || accounts.delete(&id)).await
+    Ok(accounts.delete(&id).await?)
 }
 
 /// Accounts with counts and sizes. Never any content.
 async fn admin_users(State(s): State<AppState>, Authed(me): Authed) -> Result<impl IntoResponse, ApiError> {
     let admin = s.admin.clone();
-    let users = tokio::task::spawn_blocking(move || admin.accounts(&me)).await.map_err(join_error)??;
+    let users = admin.accounts(&me).await?;
     Ok(Json(serde_json::json!({ "users": users })))
 }
 
@@ -748,7 +731,7 @@ struct StatusInput {
 
 async fn admin_user_status(State(s): State<AppState>, Authed(me): Authed, Json(b): Json<StatusInput>) -> Result<impl IntoResponse, ApiError> {
     let admin = s.admin.clone();
-    Ok(Json(tokio::task::spawn_blocking(move || admin.set_active(&me, &b.id, b.active)).await.map_err(join_error)??))
+    Ok(Json(admin.set_active(&me, &b.id, b.active).await?))
 }
 
 #[derive(Deserialize)]
@@ -759,16 +742,12 @@ struct IdInput {
 /// Deletes another account and everything it owns. To keep someone out without deleting, disable the account.
 async fn admin_delete_user(State(s): State<AppState>, Authed(me): Authed, Json(b): Json<IdInput>) -> Result<impl IntoResponse, ApiError> {
     let admin = s.admin.clone();
-    tokio::task::spawn_blocking(move || admin.delete_account(&me, &b.id)).await.map_err(join_error)??;
+    admin.delete_account(&me, &b.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Deletes stored files that no card refers to. Reports counts only.
 async fn admin_sweep(State(s): State<AppState>, Authed(me): Authed) -> Result<impl IntoResponse, ApiError> {
     let admin = s.admin.clone();
-    Ok(Json(tokio::task::spawn_blocking(move || admin.sweep(&me)).await.map_err(join_error)??))
-}
-
-fn join_error(e: tokio::task::JoinError) -> ApiError {
-    ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    Ok(Json(admin.sweep(&me).await?))
 }

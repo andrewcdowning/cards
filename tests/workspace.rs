@@ -13,7 +13,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("chuck-mgmt", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-store-sqlite", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-testkit", &["chuck-core", "chuck-data", "chuck-control"]),
-    ("chuck-webpush", &["chuck-data"]),
+    ("chuck-webpush", &["chuck-core", "chuck-data"]),
     ("chuck-lambda", &["chuck-core", "chuck-data", "chuck-control", "chuck-http", "chuck-testkit"]),
     ("chuck-http", &["chuck-core", "chuck-data", "chuck-control", "chuck-mgmt", "chuck-webpush"]),
 ];
