@@ -26,8 +26,8 @@ pub struct AttachmentFiles {
     pub preview: Option<BlobRef>,
 }
 
-/// Synchronous on purpose: callers run it inside `spawn_blocking`.
-/// A network-backed store can use its own runtime handle internally.
+/// What the HTTP edge and the other planes see of a store. Async, so a network-backed store needs no blocking thread.
+/// Not implemented by hand: anything with `HasRecords` and `HasTagModel` gets this (see `service.rs`).
 #[async_trait]
 pub trait NoteStore: Send + Sync + 'static {
     async fn create(&self, owner: &str, input: &NoteInput) -> Result<Note>;

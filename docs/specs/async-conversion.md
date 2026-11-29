@@ -1,6 +1,8 @@
 # Async conversion
 
-Status: proposed (decisions below approved: transactions as objects, option B). Not started in code.
+Status: built. Every storage trait is async, transactions are `begin()`/`commit()` objects, SQLite runs on a dedicated thread, and
+the lower crates still have no async runtime. Tests assert the same behaviour as before, on both backends, plus
+`tests/concurrency.rs` (a crowd of requests, and a cancelled task releasing the backend).
 
 ## Why
 

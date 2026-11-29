@@ -315,7 +315,12 @@ impl WebPush {
         match req.send_bytes(&body) {
             Ok(r) if (200..300).contains(&r.status()) => Ok(()),
             Ok(r) => Err(DeliveryError::Failed(format!("push service answered {}", r.status()))),
-            Err(ureq::Error::Status(404 | 410, _)) => Err(DeliveryError::Gone),
+            Err(ureq::Error::Status(code @ (404 | 410), resp)) => {
+                // Worth knowing when a device is forgotten: the push service's own words say why.
+                let why = resp.into_string().unwrap_or_default();
+                eprintln!("push service answered {code} for a device, so it is forgotten: {}", why.chars().take(200).collect::<String>());
+                Err(DeliveryError::Gone)
+            }
             Err(ureq::Error::Status(code, _)) if code == 429 || code >= 500 => Err(DeliveryError::Retry(format!("push service answered {code}"))),
             Err(ureq::Error::Status(code, _)) => Err(DeliveryError::Failed(format!("push service answered {code}"))),
             Err(ureq::Error::Transport(t)) => Err(DeliveryError::Retry(t.to_string())),

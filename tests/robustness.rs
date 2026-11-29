@@ -10,7 +10,7 @@ use chuck::sqlite::SqliteStore;
 use chuck::store::{NoteInput, NoteStore};
 use chuck::{api, auth::Authenticator};
 use chuck_testkit::mem::{MemRecords, MemStore};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use tower::ServiceExt;
 
