@@ -46,6 +46,7 @@ A Cargo workspace; the top-level `chuck` package is the binary and re-exports th
 | `crates/chuck-store-sqlite` | The SQLite backend, with numbered schema migrations |
 | `crates/chuck-http` | The HTTP edge: routers per plane, authentication providers, the page (`static/`: `index.html`, one stylesheet, ES modules loaded from `app.js`; browser tests in `e2e/`) |
 | `crates/chuck-webpush` | Browser push as a reminder delivery channel (message encryption, signing key, public-address-only connections) |
+| `crates/chuck-lambda` | Spike: the data plane behind API Gateway and Lambda (see `docs/specs/lambda-spike.md`) |
 | `crates/chuck-testkit` | Conformance suite and in-memory backend, for tests |
 
 `cargo test` runs every crate's tests.
