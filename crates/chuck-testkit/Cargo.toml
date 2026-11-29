@@ -10,3 +10,5 @@ serde_json = { workspace = true }
 chuck-core = { path = "../chuck-core" }
 chuck-data = { path = "../chuck-data" }
 chuck-control = { path = "../chuck-control" }
+async-trait = { workspace = true }
+futures-util = "0.3"

@@ -393,9 +393,11 @@ dependencies = [
 name = "chuck-testkit"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-control",
  "chuck-core",
  "chuck-data",
+ "futures-util",
  "serde_json",
 ]
 
