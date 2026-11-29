@@ -3,20 +3,125 @@ use chuck_core::domain::order::Slot;
 use chuck_core::domain::schedule::Schedule;
 use chuck_data::blob::BlobRef;
 use chuck_data::cursor::After;
+use async_trait::async_trait;
 use chuck_data::notify::{DueReminder, NotifyRecords, Target};
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::store::*;
 use chuck_data::tagmodel::{FeedbackCount, HasTagModel, ModelCache, TagModelService, TagSource};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct SqliteStore {
-    conn: Mutex<Connection>,
+    db: Worker,
     /// Per owner, bumped whenever the text of one of their cards changes (see `TagSource::training_version`).
-    versions: Mutex<HashMap<String, u64>>,
+    versions: Arc<Mutex<HashMap<String, u64>>>,
     models: ModelCache,
+}
+
+// ---------------------------------------------------------------- the database thread
+//
+// SQLite's connection is used from one dedicated thread. Every call is a closure sent to it with a one-shot reply, so no
+// request ever blocks an async executor and no lock is held across an `await`. A transaction is a session: while one is
+// open the thread serves only that session, so no other statement can slip into it (the same serialisation the mutex
+// gave before). A session dropped without `commit` is rolled back.
+
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+
+enum SessionMsg {
+    Run(Box<dyn FnOnce(&mut SqliteTx<'_>) + Send>),
+    Commit(futures_channel::oneshot::Sender<Result<HashSet<String>>>),
+}
+
+fn worker_gone() -> StoreError {
+    StoreError::Other("the database worker stopped".into())
+}
+
+#[derive(Clone)]
+struct Worker {
+    jobs: mpsc::Sender<Job>,
+}
+
+impl Worker {
+    fn start(conn: Connection) -> Worker {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("chuck-sqlite".into())
+            .spawn(move || {
+                let mut conn = conn;
+                for job in rx {
+                    job(&mut conn);
+                }
+            })
+            .expect("start the database thread");
+        Worker { jobs: tx }
+    }
+
+    /// Runs `f` on the database thread and resolves to its result.
+    async fn run<T: Send + 'static>(&self, f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static) -> Result<T> {
+        let (reply, answer) = futures_channel::oneshot::channel();
+        let job: Job = Box::new(move |c| {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(c)));
+            let _ = reply.send(r.unwrap_or_else(|_| Err(StoreError::Other("the database worker panicked".into()))));
+        });
+        self.jobs.send(job).map_err(|_| worker_gone())?;
+        answer.await.map_err(|_| worker_gone())?
+    }
+
+    /// Starts a transaction and returns the handle that talks to it.
+    async fn begin(&self, versions: Arc<Mutex<HashMap<String, u64>>>) -> Result<SqliteTxHandle> {
+        let (session, inbox) = mpsc::channel::<SessionMsg>();
+        let (ready_tx, ready) = futures_channel::oneshot::channel::<Result<()>>();
+        let job: Job = Box::new(move |conn| {
+            let tx = match conn.transaction().db() {
+                Ok(tx) => tx,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            };
+            let mut t = SqliteTx { tx, changed: HashSet::new() };
+            let _ = ready_tx.send(Ok(()));
+            loop {
+                match inbox.recv() {
+                    Ok(SessionMsg::Run(f)) => {
+                        // A panic in one statement ends the session: dropping `t` rolls everything back.
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut t))).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(SessionMsg::Commit(reply)) => {
+                        let SqliteTx { tx, changed } = t;
+                        let _ = reply.send(tx.commit().db().map(|_| changed));
+                        return;
+                    }
+                    // The handle was dropped without committing: `t` drops here, which rolls back.
+                    Err(_) => return,
+                }
+            }
+        });
+        self.jobs.send(job).map_err(|_| worker_gone())?;
+        ready.await.map_err(|_| worker_gone())??;
+        Ok(SqliteTxHandle { session, versions })
+    }
+}
+
+/// The async side of one open transaction.
+struct SqliteTxHandle {
+    session: mpsc::Sender<SessionMsg>,
+    versions: Arc<Mutex<HashMap<String, u64>>>,
+}
+
+impl SqliteTxHandle {
+    async fn run<T: Send + 'static>(&mut self, f: impl FnOnce(&mut SqliteTx<'_>) -> Result<T> + Send + 'static) -> Result<T> {
+        let (reply, answer) = futures_channel::oneshot::channel();
+        let msg = SessionMsg::Run(Box::new(move |t| {
+            let _ = reply.send(f(t));
+        }));
+        self.session.send(msg).map_err(|_| worker_gone())?;
+        answer.await.map_err(|_| worker_gone())?
+    }
 }
 
 /// One step of the schema's history.
@@ -367,7 +472,7 @@ impl SqliteStore {
         let mut conn = Connection::open(path).db()?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;").db()?;
         run_migrations(&mut conn, MIGRATIONS)?;
-        Ok(Self { conn: Mutex::new(conn), versions: Mutex::new(HashMap::new()), models: ModelCache::default() })
+        Ok(Self { db: Worker::start(conn), versions: Arc::new(Mutex::new(HashMap::new())), models: ModelCache::default() })
     }
 
     fn rule_pairs(conn: &Connection, owner: &str) -> Result<Vec<(String, String)>> {
@@ -479,7 +584,7 @@ impl SqliteTx<'_> {
     }
 }
 
-impl RecordTx for SqliteTx<'_> {
+impl SqliteTx<'_> {
     fn insert_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()> {
         let s = &n.schedule;
         self.tx.execute(
@@ -673,20 +778,142 @@ impl chuck_data::service::HasRecords for SqliteStore {
     }
 }
 
+#[async_trait]
 impl NoteRecords for SqliteStore {
-    fn transact<T>(&self, f: impl FnOnce(&mut dyn RecordTx) -> Result<T>) -> Result<T> {
-        let mut conn = chuck_core::sync::lock(&self.conn);
-        let mut t = SqliteTx { tx: conn.transaction().db()?, changed: HashSet::new() };
-        let out = f(&mut t);
-        let changed = std::mem::take(&mut t.changed);
-        match out {
-            Ok(v) => {
-                t.tx.commit().db()?;
-                self.bump_versions(changed);
-                Ok(v)
-            }
-            Err(e) => Err(e), // dropping the transaction rolls it back
+    async fn begin(&self) -> Result<Box<dyn RecordTx>> {
+        Ok(Box::new(self.db.begin(self.versions.clone()).await?))
+    }
+}
+
+#[async_trait]
+impl RecordTx for SqliteTxHandle {
+    async fn insert_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()> {
+        let owner = owner.to_string();
+        let n = n.clone();
+        self.run(move |t| t.insert_note(&owner, &n)).await
+    }
+
+    async fn get_note(&mut self, owner: &str, id: &str) -> Result<Option<NoteRecord>> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.run(move |t| t.get_note(&owner, &id)).await
+    }
+
+    async fn update_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()> {
+        let owner = owner.to_string();
+        let n = n.clone();
+        self.run(move |t| t.update_note(&owner, &n)).await
+    }
+
+    async fn set_tags(&mut self, owner: &str, id: &str, tags: &[String]) -> Result<()> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        let tags = tags.to_vec();
+        self.run(move |t| t.set_tags(&owner, &id, &tags)).await
+    }
+
+    async fn touch_note(&mut self, owner: &str, id: &str, updated_at: i64) -> Result<()> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.run(move |t| t.touch_note(&owner, &id, updated_at)).await
+    }
+
+    async fn delete_note(&mut self, owner: &str, id: &str) -> Result<bool> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.run(move |t| t.delete_note(&owner, &id)).await
+    }
+
+    async fn query_notes(&mut self, owner: &str, q: &RecordQuery) -> Result<Vec<NoteRecord>> {
+        let owner = owner.to_string();
+        let q = q.clone();
+        self.run(move |t| t.query_notes(&owner, &q)).await
+    }
+
+    async fn slot(&mut self, owner: &str, id: &str) -> Result<Option<Slot>> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.run(move |t| t.slot(&owner, &id)).await
+    }
+
+    async fn slots(&mut self, owner: &str) -> Result<Vec<(String, Slot)>> {
+        let owner = owner.to_string();
+        self.run(move |t| t.slots(&owner)).await
+    }
+
+    async fn set_position(&mut self, owner: &str, id: &str, position: &str) -> Result<()> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        let position = position.to_string();
+        self.run(move |t| t.set_position(&owner, &id, &position)).await
+    }
+
+    async fn tag_counts(&mut self, owner: &str) -> Result<Vec<TagCount>> {
+        let owner = owner.to_string();
+        self.run(move |t| t.tag_counts(&owner)).await
+    }
+
+    async fn rules(&mut self, owner: &str) -> Result<Vec<Rule>> {
+        let owner = owner.to_string();
+        self.run(move |t| t.rules(&owner)).await
+    }
+
+    async fn insert_rule(&mut self, owner: &str, id: &str, pattern: &str, tag: &str, created_at: i64) -> Result<Rule> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        let pattern = pattern.to_string();
+        let tag = tag.to_string();
+        self.run(move |t| t.insert_rule(&owner, &id, &pattern, &tag, created_at)).await
+    }
+
+    async fn delete_rule(&mut self, owner: &str, id: &str) -> Result<bool> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.run(move |t| t.delete_rule(&owner, &id)).await
+    }
+
+    async fn count_attachments(&mut self, owner: &str, note_id: &str) -> Result<i64> {
+        let owner = owner.to_string();
+        let note_id = note_id.to_string();
+        self.run(move |t| t.count_attachments(&owner, &note_id)).await
+    }
+
+    async fn insert_attachment(&mut self, owner: &str, id: &str, note_id: &str, a: &NewAttachment, created_at: i64) -> Result<AttachmentRecord> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        let note_id = note_id.to_string();
+        let a = a.clone();
+        self.run(move |t| t.insert_attachment(&owner, &id, &note_id, &a, created_at)).await
+    }
+
+    async fn get_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.run(move |t| t.get_attachment(&owner, &id)).await
+    }
+
+    async fn set_thumb(&mut self, owner: &str, id: &str, preview: &BlobRef) -> Result<()> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        let preview = preview.clone();
+        self.run(move |t| t.set_thumb(&owner, &id, &preview)).await
+    }
+
+    async fn delete_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.run(move |t| t.delete_attachment(&owner, &id)).await
+    }
+
+    async fn commit(self: Box<Self>) -> Result<()> {
+        let (reply, answer) = futures_channel::oneshot::channel();
+        self.session.send(SessionMsg::Commit(reply)).map_err(|_| worker_gone())?;
+        let changed = answer.await.map_err(|_| worker_gone())??;
+        let mut v = chuck_core::sync::lock(&self.versions);
+        for o in changed {
+            *v.entry(o).or_insert(0) += 1;
         }
+        Ok(())
     }
 }
 
@@ -699,114 +926,158 @@ impl SqliteStore {
     }
 }
 
+#[async_trait]
 impl NotifyRecords for SqliteStore {
-    fn put_target(&self, owner: &str, t: &Target) -> Result<()> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        conn.execute(
-            "INSERT INTO notify_targets(owner, channel, key, data, tz, created_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(owner, channel, key) DO UPDATE SET data=excluded.data, tz=excluded.tz",
-            params![owner, t.channel, t.key, t.data, t.tz, chuck_data::service::system_now()],
-        ).db()?;
-        Ok(())
+    async fn put_target(&self, owner: &str, t: &Target) -> Result<()> {
+        let owner = owner.to_string();
+        let t = t.clone();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let t: &Target = &t;
+            conn.execute(
+                "INSERT INTO notify_targets(owner, channel, key, data, tz, created_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(owner, channel, key) DO UPDATE SET data=excluded.data, tz=excluded.tz",
+                params![owner, t.channel, t.key, t.data, t.tz, chuck_data::service::system_now()],
+            ).db()?;
+            Ok(())
+        }).await
     }
 
-    fn targets(&self, owner: &str) -> Result<Vec<Target>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT channel, key, data, tz FROM notify_targets WHERE owner=?1 ORDER BY created_at, channel, key").db()?;
-        let rows = st.query_map([owner], |r| Ok(Target { channel: r.get(0)?, key: r.get(1)?, data: r.get(2)?, tz: r.get(3)? })).db()?.collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn targets(&self, owner: &str) -> Result<Vec<Target>> {
+        let owner = owner.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let mut st = conn.prepare("SELECT channel, key, data, tz FROM notify_targets WHERE owner=?1 ORDER BY created_at, channel, key").db()?;
+            let rows = st.query_map([owner], |r| Ok(Target { channel: r.get(0)?, key: r.get(1)?, data: r.get(2)?, tz: r.get(3)? })).db()?.collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 
-    fn delete_target(&self, owner: &str, channel: &str, key: &str) -> Result<bool> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        Ok(conn.execute("DELETE FROM notify_targets WHERE owner=?1 AND channel=?2 AND key=?3", params![owner, channel, key]).db()? > 0)
+    async fn delete_target(&self, owner: &str, channel: &str, key: &str) -> Result<bool> {
+        let owner = owner.to_string();
+        let channel = channel.to_string();
+        let key = key.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let channel: &str = &channel;
+            let key: &str = &key;
+            Ok(conn.execute("DELETE FROM notify_targets WHERE owner=?1 AND channel=?2 AND key=?3", params![owner, channel, key]).db()? > 0)
+        }).await
     }
 
-    fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare(
-            "SELECT n.owner, n.id, n.body, n.remind_at, n.repeat FROM notes n
-             WHERE n.remind_at IS NOT NULL AND n.remind_at <= ?1 AND n.reminder_done=0
-               AND EXISTS (SELECT 1 FROM notify_targets t WHERE t.owner=n.owner)
-             ORDER BY n.remind_at, n.id LIMIT ?2",
-        ).db()?;
-        let rows = st
-            .query_map(params![now, limit as i64], |r| {
-                let repeat: Option<String> = r.get(4)?;
-                Ok(DueReminder { owner: r.get(0)?, id: r.get(1)?, body: r.get(2)?, remind_at: r.get(3)?, repeat: repeat.filter(|r| !r.is_empty()) })
-            }).db()?
-            .collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>> {
+        self.db.run(move |conn| {
+            let mut st = conn.prepare(
+                "SELECT n.owner, n.id, n.body, n.remind_at, n.repeat FROM notes n
+                 WHERE n.remind_at IS NOT NULL AND n.remind_at <= ?1 AND n.reminder_done=0
+                   AND EXISTS (SELECT 1 FROM notify_targets t WHERE t.owner=n.owner)
+                 ORDER BY n.remind_at, n.id LIMIT ?2",
+            ).db()?;
+            let rows = st
+                .query_map(params![now, limit as i64], |r| {
+                    let repeat: Option<String> = r.get(4)?;
+                    Ok(DueReminder { owner: r.get(0)?, id: r.get(1)?, body: r.get(2)?, remind_at: r.get(3)?, repeat: repeat.filter(|r| !r.is_empty()) })
+                }).db()?
+                .collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 
-    fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let n = conn.execute(
-            "UPDATE notes SET remind_at=?1, reminder_done=?2, updated_at=?3 WHERE id=?4 AND owner=?5 AND remind_at=?6 AND reminder_done=0",
-            params![remind_at, done as i64, now, id, owner, expect_remind_at],
-        ).db()?;
-        Ok(n > 0)
+    async fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool> {
+        let owner = owner.to_string();
+        let id = id.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let id: &str = &id;
+            let n = conn.execute(
+                "UPDATE notes SET remind_at=?1, reminder_done=?2, updated_at=?3 WHERE id=?4 AND owner=?5 AND remind_at=?6 AND reminder_done=0",
+                params![remind_at, done as i64, now, id, owner, expect_remind_at],
+            ).db()?;
+            Ok(n > 0)
+        }).await
     }
 
-    fn setting_or_init(&self, key: &str, init: &dyn Fn() -> String) -> Result<String> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?1, ?2)", params![key, init()]).db()?;
-        Ok(conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).db()?)
+    async fn setting_or_init(&self, key: &str, init: String) -> Result<String> {
+        let key = key.to_string();
+        self.db.run(move |conn| {
+            let key: &str = &key;
+            conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?1, ?2)", params![key, init]).db()?;
+            Ok(conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).db()?)
+        }).await
     }
 }
 
+#[async_trait]
 impl TagSource for SqliteStore {
-    fn training_version(&self, owner: &str) -> Result<u64> {
+    async fn training_version(&self, owner: &str) -> Result<u64> {
         Ok(chuck_core::sync::lock(&self.versions).get(owner).copied().unwrap_or(0))
     }
 
-    fn bodies(&self, owner: &str) -> Result<Vec<String>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT body FROM notes WHERE owner=?1").db()?;
-        let rows = st.query_map([owner], |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn bodies(&self, owner: &str) -> Result<Vec<String>> {
+        let owner = owner.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let mut st = conn.prepare("SELECT body FROM notes WHERE owner=?1").db()?;
+            let rows = st.query_map([owner], |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 
-    fn rule_pairs(&self, owner: &str) -> Result<Vec<(String, String)>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        Self::rule_pairs(&conn, owner)
+    async fn rule_pairs(&self, owner: &str) -> Result<Vec<(String, String)>> {
+        let owner = owner.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            Self::rule_pairs(&conn, owner)
+        }).await
     }
 
-    fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT tag, SUM(action='accepted'), SUM(action='dismissed') FROM suggestion_events WHERE owner=?1 GROUP BY tag").db()?;
-        let rows = st
-            .query_map([owner], |r| {
-                Ok(FeedbackCount { tag: r.get(0)?, accepted: r.get::<_, i64>(1)?.max(0) as u32, dismissed: r.get::<_, i64>(2)?.max(0) as u32 })
-            }).db()?
-            .collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>> {
+        let owner = owner.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let mut st = conn.prepare("SELECT tag, SUM(action='accepted'), SUM(action='dismissed') FROM suggestion_events WHERE owner=?1 GROUP BY tag").db()?;
+            let rows = st
+                .query_map([owner], |r| {
+                    Ok(FeedbackCount { tag: r.get(0)?, accepted: r.get::<_, i64>(1)?.max(0) as u32, dismissed: r.get::<_, i64>(2)?.max(0) as u32 })
+                }).db()?
+                .collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 
-    fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64, at: i64) -> Result<()> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        conn.execute(
-            "INSERT INTO suggestion_events(owner, tag, action, confidence, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![owner, tag, if accepted { "accepted" } else { "dismissed" }, confidence, at],
-        ).db()?;
-        Ok(())
+    async fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64, at: i64) -> Result<()> {
+        let owner = owner.to_string();
+        let tag = tag.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let tag: &str = &tag;
+            conn.execute(
+                "INSERT INTO suggestion_events(owner, tag, action, confidence, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+                params![owner, tag, if accepted { "accepted" } else { "dismissed" }, confidence, at],
+            ).db()?;
+            Ok(())
+        }).await
     }
 
-    fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT tag, action, confidence, created_at FROM suggestion_events WHERE owner=?1 ORDER BY id").db()?;
-        let rows = st
-            .query_map([owner], |r| Ok(FeedbackEvent { tag: r.get(0)?, action: r.get(1)?, confidence: r.get(2)?, created_at: r.get(3)? })).db()?
-            .collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
+        let owner = owner.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let mut st = conn.prepare("SELECT tag, action, confidence, created_at FROM suggestion_events WHERE owner=?1 ORDER BY id").db()?;
+            let rows = st
+                .query_map([owner], |r| Ok(FeedbackEvent { tag: r.get(0)?, action: r.get(1)?, confidence: r.get(2)?, created_at: r.get(3)? })).db()?
+                .collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 
     /// Owners with notes in this database, and how many each.
-    fn owners(&self) -> Result<Vec<(String, i64)>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT owner, COUNT(*) FROM notes GROUP BY owner ORDER BY owner").db()?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn owners(&self) -> Result<Vec<(String, i64)>> {
+        self.db.run(move |conn| {
+            let mut st = conn.prepare("SELECT owner, COUNT(*) FROM notes GROUP BY owner ORDER BY owner").db()?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 }
 
@@ -814,83 +1085,116 @@ fn user_row(r: &rusqlite::Row) -> rusqlite::Result<User> {
     Ok(User { id: r.get(0)?, display_name: r.get(1)?, role: r.get(2)?, status: r.get(3)?, created_at: r.get(4)?, last_seen_at: r.get(5)? })
 }
 
+#[async_trait]
 impl AccountRecords for SqliteStore {
-    fn account(&self, id: &str) -> Result<Option<User>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        Ok(conn.query_row("SELECT id, display_name, role, status, created_at, last_seen_at FROM users WHERE id=?1", [id], user_row).optional().db()?)
+    async fn account(&self, id: &str) -> Result<Option<User>> {
+        let id = id.to_string();
+        self.db.run(move |conn| {
+            let id: &str = &id;
+            Ok(conn.query_row("SELECT id, display_name, role, status, created_at, last_seen_at FROM users WHERE id=?1", [id], user_row).optional().db()?)
+        }).await
     }
 
-    fn insert_account_if_absent(&self, u: &User) -> Result<bool> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let n = conn.execute(
-            "INSERT OR IGNORE INTO users(id, display_name, role, status, created_at, last_seen_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![u.id, u.display_name, u.role, u.status, u.created_at, u.last_seen_at],
-        ).db()?;
-        Ok(n > 0)
+    async fn insert_account_if_absent(&self, u: &User) -> Result<bool> {
+        let u = u.clone();
+        self.db.run(move |conn| {
+            let u: &User = &u;
+            let n = conn.execute(
+                "INSERT OR IGNORE INTO users(id, display_name, role, status, created_at, last_seen_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![u.id, u.display_name, u.role, u.status, u.created_at, u.last_seen_at],
+            ).db()?;
+            Ok(n > 0)
+        }).await
     }
 
-    fn update_account_profile(&self, id: &str, display_name: Option<&str>, role: &str, last_seen_at: Option<i64>) -> Result<()> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        conn.execute("UPDATE users SET display_name=?1, role=?2, last_seen_at=?3 WHERE id=?4", params![display_name, role, last_seen_at, id]).db()?;
-        Ok(())
+    async fn update_account_profile(&self, id: &str, display_name: Option<&str>, role: &str, last_seen_at: Option<i64>) -> Result<()> {
+        let id = id.to_string();
+        let display_name = display_name.map(String::from);
+        let role = role.to_string();
+        self.db.run(move |conn| {
+            let id: &str = &id;
+            let display_name = display_name.as_deref();
+            let role: &str = &role;
+            conn.execute("UPDATE users SET display_name=?1, role=?2, last_seen_at=?3 WHERE id=?4", params![display_name, role, last_seen_at, id]).db()?;
+            Ok(())
+        }).await
     }
 
-    fn set_account_status(&self, id: &str, status: &str) -> Result<bool> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        Ok(conn.execute("UPDATE users SET status=?1 WHERE id=?2", params![status, id]).db()? > 0)
+    async fn set_account_status(&self, id: &str, status: &str) -> Result<bool> {
+        let id = id.to_string();
+        let status = status.to_string();
+        self.db.run(move |conn| {
+            let id: &str = &id;
+            let status: &str = &status;
+            Ok(conn.execute("UPDATE users SET status=?1 WHERE id=?2", params![status, id]).db()? > 0)
+        }).await
     }
 
-    fn list_accounts(&self) -> Result<Vec<User>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT id, display_name, role, status, created_at, last_seen_at FROM users ORDER BY created_at, id").db()?;
-        let rows = st.query_map([], user_row).db()?.collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn list_accounts(&self) -> Result<Vec<User>> {
+        self.db.run(move |conn| {
+            let mut st = conn.prepare("SELECT id, display_name, role, status, created_at, last_seen_at FROM users ORDER BY created_at, id").db()?;
+            let rows = st.query_map([], user_row).db()?.collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 
-    fn remove_account(&self, id: &str) -> Result<bool> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        Ok(conn.execute("DELETE FROM users WHERE id=?1", [id]).db()? > 0)
+    async fn remove_account(&self, id: &str) -> Result<bool> {
+        let id = id.to_string();
+        self.db.run(move |conn| {
+            let id: &str = &id;
+            Ok(conn.execute("DELETE FROM users WHERE id=?1", [id]).db()? > 0)
+        }).await
     }
 }
 
+#[async_trait]
 impl OwnerRecords for SqliteStore {
-    fn usage(&self, owner: &str) -> Result<Usage> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let notes: i64 = conn.query_row("SELECT COUNT(*) FROM notes WHERE owner=?1", [owner], |r| r.get(0)).db()?;
-        let (attachments, storage_bytes): (i64, i64) =
-            conn.query_row("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM attachments WHERE owner=?1", [owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?;
-        Ok(Usage { notes, attachments, storage_bytes })
+    async fn usage(&self, owner: &str) -> Result<Usage> {
+        let owner = owner.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let notes: i64 = conn.query_row("SELECT COUNT(*) FROM notes WHERE owner=?1", [owner], |r| r.get(0)).db()?;
+            let (attachments, storage_bytes): (i64, i64) =
+                conn.query_row("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM attachments WHERE owner=?1", [owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?;
+            Ok(Usage { notes, attachments, storage_bytes })
+        }).await
     }
 
-    fn blob_keys(&self, owner: &str) -> Result<Vec<String>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT blob_key, thumb_key FROM attachments WHERE owner=?1").db()?;
-        let rows: Vec<(String, Option<String>)> = st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
-        let mut keys: Vec<String> = rows.into_iter().flat_map(|(a, b)| std::iter::once(a).chain(b)).collect();
-        keys.sort();
-        keys.dedup();
-        Ok(keys)
+    async fn blob_keys(&self, owner: &str) -> Result<Vec<String>> {
+        let owner = owner.to_string();
+        self.db.run(move |conn| {
+            let owner: &str = &owner;
+            let mut st = conn.prepare("SELECT blob_key, thumb_key FROM attachments WHERE owner=?1").db()?;
+            let rows: Vec<(String, Option<String>)> = st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
+            let mut keys: Vec<String> = rows.into_iter().flat_map(|(a, b)| std::iter::once(a).chain(b)).collect();
+            keys.sort();
+            keys.dedup();
+            Ok(keys)
+        }).await
     }
 
-    fn all_blob_keys(&self) -> Result<Vec<String>> {
-        let conn = chuck_core::sync::lock(&self.conn);
-        let mut st = conn.prepare("SELECT blob_key FROM attachments UNION SELECT thumb_key FROM attachments WHERE thumb_key IS NOT NULL").db()?;
-        let rows = st.query_map([], |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
-        Ok(rows)
+    async fn all_blob_keys(&self) -> Result<Vec<String>> {
+        self.db.run(move |conn| {
+            let mut st = conn.prepare("SELECT blob_key FROM attachments UNION SELECT thumb_key FROM attachments WHERE thumb_key IS NOT NULL").db()?;
+            let rows = st.query_map([], |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
+            Ok(rows)
+        }).await
     }
 
-    fn purge_rows(&self, owner: &str) -> Result<()> {
-        {
-            let conn = chuck_core::sync::lock(&self.conn);
-            let tx = conn.unchecked_transaction().db()?;
-            tx.execute("DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM notes WHERE owner=?1)", [owner]).db()?;
-            tx.execute("DELETE FROM notes WHERE owner=?1", [owner]).db()?; // tags and attachments follow by foreign key
-            tx.execute("DELETE FROM attachments WHERE owner=?1", [owner]).db()?;
-            tx.execute("DELETE FROM tag_rules WHERE owner=?1", [owner]).db()?;
-            tx.execute("DELETE FROM suggestion_events WHERE owner=?1", [owner]).db()?;
-            tx.execute("DELETE FROM notify_targets WHERE owner=?1", [owner]).db()?;
-            tx.commit().db()?;
-        }
+    async fn purge_rows(&self, owner: &str) -> Result<()> {
+        let o = owner.to_string();
+        self.db
+            .run(move |conn| {
+                let tx = conn.transaction().db()?;
+                tx.execute("DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM notes WHERE owner=?1)", [&o]).db()?;
+                tx.execute("DELETE FROM notes WHERE owner=?1", [&o]).db()?; // tags and attachments follow by foreign key
+                tx.execute("DELETE FROM attachments WHERE owner=?1", [&o]).db()?;
+                tx.execute("DELETE FROM tag_rules WHERE owner=?1", [&o]).db()?;
+                tx.execute("DELETE FROM suggestion_events WHERE owner=?1", [&o]).db()?;
+                tx.execute("DELETE FROM notify_targets WHERE owner=?1", [&o]).db()?;
+                tx.commit().db()
+            })
+            .await?;
         self.models.forget(owner);
         self.bump_versions([owner.to_string()]);
         Ok(())
@@ -901,12 +1205,6 @@ impl HasTagModel for SqliteStore {
     fn tag_model(&self) -> TagModelService<'_> {
         TagModelService::new(self, &self.models)
     }
-}
-
-impl NoteStore for SqliteStore {
-    chuck_data::note_service_methods!();
-    chuck_data::tag_service_methods!();
-
 }
 
 #[cfg(test)]

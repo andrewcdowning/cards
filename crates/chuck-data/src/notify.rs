@@ -78,6 +78,6 @@ pub trait NotifyRecords: Send + Sync + 'static {
     /// `expect_remind_at` and is not done, so two dispatchers (or a dispatcher and an open page) cannot both handle one
     /// reminder. False means someone else already did.
     async fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool>;
-    /// The server setting `key`, creating it with `init()` first if it does not exist. Two callers racing get the same value.
-    async fn setting_or_init(&self, key: &str, init: &dyn Fn() -> String) -> Result<String>;
+    /// The server setting `key`, creating it with `init` first if it does not exist. Two callers racing get the same value.
+    async fn setting_or_init(&self, key: &str, init: String) -> Result<String>;
 }

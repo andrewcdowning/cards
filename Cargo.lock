@@ -381,9 +381,11 @@ dependencies = [
 name = "chuck-store-sqlite"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-control",
  "chuck-core",
  "chuck-data",
+ "futures-channel",
  "rusqlite",
 ]
 

@@ -8,6 +8,7 @@ pub use chuck_core::tagging::SuggestionSet;
 
 /// What the data plane records about a new attachment: its details, and where its bytes were stored (by the media service,
 /// before the record is made).
+#[derive(Clone)]
 pub struct NewAttachment {
     pub mime: String,
     pub bytes: i64,
