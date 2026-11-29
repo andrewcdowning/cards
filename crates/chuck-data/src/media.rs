@@ -63,9 +63,9 @@ impl<'a> MediaService<'a> {
 
     /// Checks an uploaded file (its type comes from its bytes, never its name; metadata is stripped), keeps it, and attaches
     /// it to the card. `name` and `duration_ms` are display details from the client.
-    pub fn add(&self, owner: &str, note_id: &str, raw: &[u8], name: Option<String>, duration_ms: Option<i64>) -> Result<Attachment, MediaFailure> {
+    pub async fn add(&self, owner: &str, note_id: &str, raw: &[u8], name: Option<String>, duration_ms: Option<i64>) -> Result<Attachment, MediaFailure> {
         // Fail early, before any work, if the card is not this user's.
-        self.store.get(owner, note_id)?;
+        self.store.get(owner, note_id).await?;
         let c = media::check_upload(raw)?;
         let duration_ms = match duration_ms {
             Some(_) if !c.audio => None, // ignored for images
@@ -73,7 +73,7 @@ impl<'a> MediaService<'a> {
             d => d,
         };
         let file = BlobRef::for_content(owner, &c.bytes);
-        self.blobs.put(file.key(), &c.bytes).map_err(storing)?;
+        self.blobs.put(file.key(), &c.bytes).await.map_err(storing)?;
         let new = NewAttachment {
             mime: c.mime.to_string(),
             bytes: c.bytes.len() as i64,
@@ -85,35 +85,35 @@ impl<'a> MediaService<'a> {
             file,
         };
         // If recording fails, the stored file is left for the sweeper to remove if nothing else uses it.
-        Ok(self.store.add_attachment(owner, note_id, &new)?)
+        Ok(self.store.add_attachment(owner, note_id, &new).await?)
     }
 
     /// Replaces the small preview image of an attachment.
-    pub fn set_preview(&self, owner: &str, id: &str, raw: &[u8]) -> Result<(), MediaFailure> {
-        self.store.attachment(owner, id)?;
+    pub async fn set_preview(&self, owner: &str, id: &str, raw: &[u8]) -> Result<(), MediaFailure> {
+        self.store.attachment(owner, id).await?;
         let c = media::check_image(raw, media::MAX_THUMB_BYTES)?;
         if c.width > MAX_PREVIEW_SIDE || c.height > MAX_PREVIEW_SIDE {
             return Err(MediaFailure::PreviewTooLarge);
         }
         let preview = BlobRef::for_content(owner, &c.bytes);
-        self.blobs.put(preview.key(), &c.bytes).map_err(storing)?;
-        Ok(self.store.set_attachment_thumb(owner, id, &preview)?) // the replaced preview is left to the sweeper
+        self.blobs.put(preview.key(), &c.bytes).await.map_err(storing)?;
+        Ok(self.store.set_attachment_thumb(owner, id, &preview).await?) // the replaced preview is left to the sweeper
     }
 
     /// The bytes of an attachment, or of its preview when `preview` is asked for and there is one.
-    pub fn read(&self, owner: &str, id: &str, preview: bool) -> Result<MediaFile, MediaFailure> {
-        let attachment = self.store.attachment(owner, id)?;
-        let files = self.store.attachment_files(owner, id)?;
+    pub async fn read(&self, owner: &str, id: &str, preview: bool) -> Result<MediaFile, MediaFailure> {
+        let attachment = self.store.attachment(owner, id).await?;
+        let files = self.store.attachment_files(owner, id).await?;
         let (r, is_preview) = match (files.preview, preview) {
             (Some(p), true) => (p, true),
             _ => (files.file, false),
         };
-        let bytes = self.blobs.get(r.key()).map_err(|_| MediaFailure::FileMissing)?;
+        let bytes = self.blobs.get(r.key()).await.map_err(|_| MediaFailure::FileMissing)?;
         Ok(MediaFile { attachment, bytes, preview: is_preview })
     }
 
     /// Removes an attachment. Its files go when nothing refers to them any more (see the sweeper).
-    pub fn delete(&self, owner: &str, id: &str) -> Result<(), StoreError> {
-        self.store.delete_attachment(owner, id).map(|_| ())
+    pub async fn delete(&self, owner: &str, id: &str) -> Result<(), StoreError> {
+        self.store.delete_attachment(owner, id).await.map(|_| ())
     }
 }

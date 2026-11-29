@@ -16,6 +16,7 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes128Gcm, Nonce};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
+use async_trait::async_trait;
 use chuck_data::notify::{Channel, DeliveryError, Message, Target};
 use hkdf::Hkdf;
 use p256::ecdsa::signature::Signer;
@@ -238,6 +239,7 @@ pub fn check_endpoint(endpoint: &str, allow_local: bool) -> Result<String, Strin
 
 // ---------------------------------------------------------------- the channel
 
+#[derive(Clone)]
 pub struct WebPush {
     vapid: Vapid,
     agent: ureq::Agent,
@@ -284,12 +286,9 @@ pub fn payload(m: &Message) -> Vec<u8> {
     serde_json::json!({ "title": m.title, "body": m.body, "id": m.id }).to_string().into_bytes()
 }
 
-impl Channel for WebPush {
-    fn name(&self) -> &'static str {
-        CHANNEL
-    }
-
-    fn deliver(&self, target: &Target, message: &Message) -> Result<(), DeliveryError> {
+impl WebPush {
+    /// The whole delivery as blocking work: checking the address resolves its name, and the HTTP client waits for the answer.
+    fn deliver_blocking(&self, target: &Target, message: &Message) -> Result<(), DeliveryError> {
         let bad = |what: &str| DeliveryError::Failed(format!("this subscription is unusable: {what}"));
         let keys: serde_json::Value = serde_json::from_str(&target.data).map_err(|_| bad("its keys are unreadable"))?;
         let ua_public = keys["p256dh"].as_str().and_then(|s| B64.decode(s).ok()).ok_or_else(|| bad("no p256dh"))?;
@@ -316,11 +315,28 @@ impl Channel for WebPush {
         match req.send_bytes(&body) {
             Ok(r) if (200..300).contains(&r.status()) => Ok(()),
             Ok(r) => Err(DeliveryError::Failed(format!("push service answered {}", r.status()))),
-            Err(ureq::Error::Status(404 | 410, _)) => Err(DeliveryError::Gone),
+            Err(ureq::Error::Status(code @ (404 | 410), resp)) => {
+                // Worth knowing when a device is forgotten: the push service's own words say why.
+                let why = resp.into_string().unwrap_or_default();
+                eprintln!("push service answered {code} for a device, so it is forgotten: {}", why.chars().take(200).collect::<String>());
+                Err(DeliveryError::Gone)
+            }
             Err(ureq::Error::Status(code, _)) if code == 429 || code >= 500 => Err(DeliveryError::Retry(format!("push service answered {code}"))),
             Err(ureq::Error::Status(code, _)) => Err(DeliveryError::Failed(format!("push service answered {code}"))),
             Err(ureq::Error::Transport(t)) => Err(DeliveryError::Retry(t.to_string())),
         }
+    }
+}
+
+#[async_trait]
+impl Channel for WebPush {
+    fn name(&self) -> &'static str {
+        CHANNEL
+    }
+
+    async fn deliver(&self, target: &Target, message: &Message) -> Result<(), DeliveryError> {
+        let (this, t, m) = (self.clone(), target.clone(), message.clone());
+        chuck_core::blocking::run(move || this.deliver_blocking(&t, &m)).await.map_err(|e| DeliveryError::Retry(e.to_string()))?
     }
 }
 
@@ -496,7 +512,7 @@ mod tests {
         let (sk, public, auth) = browser();
         let w = WebPush::allowing_local(Vapid::generate("mailto:a@b.c"));
         let t = w.target_from_subscription(&url, &B64.encode(&public), &B64.encode(auth), "UTC").unwrap();
-        w.deliver(&t, &msg()).unwrap();
+        w.deliver_blocking(&t, &msg()).unwrap();
         let (head, body) = seen.lock().unwrap_or_else(|e| e.into_inner())[0].clone();
         let h = head.to_lowercase();
         assert!(h.starts_with("post /push/1 "), "{head}");
@@ -516,21 +532,21 @@ mod tests {
         for (status, want) in [(404u16, DeliveryError::Gone), (410, DeliveryError::Gone)] {
             let (url, _) = fake_service(status);
             let t = w.target_from_subscription(&url, &B64.encode(&public), &B64.encode(auth), "").unwrap();
-            assert_eq!(w.deliver(&t, &msg()), Err(want), "{status}");
+            assert_eq!(w.deliver_blocking(&t, &msg()), Err(want), "{status}");
         }
         for status in [429u16, 500, 503] {
             let (url, _) = fake_service(status);
             let t = w.target_from_subscription(&url, &B64.encode(&public), &B64.encode(auth), "").unwrap();
-            assert!(matches!(w.deliver(&t, &msg()), Err(DeliveryError::Retry(_))), "{status}");
+            assert!(matches!(w.deliver_blocking(&t, &msg()), Err(DeliveryError::Retry(_))), "{status}");
         }
         for status in [400u16, 401, 403, 413] {
             let (url, _) = fake_service(status);
             let t = w.target_from_subscription(&url, &B64.encode(&public), &B64.encode(auth), "").unwrap();
-            assert!(matches!(w.deliver(&t, &msg()), Err(DeliveryError::Failed(_))), "{status}");
+            assert!(matches!(w.deliver_blocking(&t, &msg()), Err(DeliveryError::Failed(_))), "{status}");
         }
         // nothing listening: a network problem is worth retrying
         let t = w.target_from_subscription("http://127.0.0.1:1/x", &B64.encode(&public), &B64.encode(auth), "").unwrap();
-        assert!(matches!(w.deliver(&t, &msg()), Err(DeliveryError::Retry(_))));
+        assert!(matches!(w.deliver_blocking(&t, &msg()), Err(DeliveryError::Retry(_))));
     }
 
     #[test]
@@ -540,7 +556,7 @@ mod tests {
         let w = WebPush::new(Vapid::generate("mailto:a@b.c"));
         // a target stored before a check existed, or edited in the database, still cannot be used to reach in
         let t = Target { channel: "webpush".into(), key: url, data: serde_json::json!({ "p256dh": B64.encode(&public), "auth": B64.encode(auth) }).to_string(), tz: "".into() };
-        assert!(matches!(w.deliver(&t, &msg()), Err(DeliveryError::Failed(_))));
+        assert!(matches!(w.deliver_blocking(&t, &msg()), Err(DeliveryError::Failed(_))));
         assert!(seen.lock().unwrap_or_else(|e| e.into_inner()).is_empty(), "no request was made");
     }
 
@@ -549,7 +565,7 @@ mod tests {
         let w = WebPush::allowing_local(Vapid::generate("mailto:a@b.c"));
         for data in ["", "{}", "{\"p256dh\":\"!!\",\"auth\":\"!!\"}"] {
             let t = Target { channel: "webpush".into(), key: "http://127.0.0.1:1/x".into(), data: data.into(), tz: "".into() };
-            assert!(matches!(w.deliver(&t, &msg()), Err(DeliveryError::Failed(_))), "{data}");
+            assert!(matches!(w.deliver_blocking(&t, &msg()), Err(DeliveryError::Failed(_))), "{data}");
         }
     }
 
@@ -561,7 +577,7 @@ mod tests {
         let t = w.target_from_subscription(&url, &B64.encode(&public), &B64.encode(auth), "").unwrap();
         let mut m = msg();
         m.body = "é".repeat(5000);
-        w.deliver(&t, &m).unwrap();
+        w.deliver_blocking(&t, &m).unwrap();
         let plain = decrypt(&seen.lock().unwrap_or_else(|e| e.into_inner())[0].1, &sk, &auth).unwrap();
         assert!(plain.len() <= MAX_PAYLOAD);
     }

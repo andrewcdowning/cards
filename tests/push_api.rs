@@ -97,7 +97,7 @@ async fn subscribing_is_validated_and_limited(backend: &str) {
     let ok = b.subscription("http://127.0.0.1:9/p/1", "Europe/London");
     assert_eq!(h.call("POST", "/api/push/subscription", Some("a"), Some(ok.clone())).await.0, StatusCode::NO_CONTENT);
     assert_eq!(h.call("POST", "/api/push/subscription", Some("a"), Some(ok)).await.0, StatusCode::NO_CONTENT, "the same device again replaces it");
-    let t = h.store.targets("a").unwrap();
+    let t = h.store.targets("a").await.unwrap();
     assert_eq!((t.len(), t[0].channel.as_str(), t[0].key.as_str(), t[0].tz.as_str()), (1, "webpush", "http://127.0.0.1:9/p/1", "Europe/London"));
 
     for (what, body) in [
@@ -109,7 +109,7 @@ async fn subscribing_is_validated_and_limited(backend: &str) {
         let (s, _) = h.call("POST", "/api/push/subscription", Some("a"), Some(body)).await;
         assert!(s == StatusCode::BAD_REQUEST || s == StatusCode::UNPROCESSABLE_ENTITY, "{what}: {s}");
     }
-    assert_eq!(h.store.targets("a").unwrap().len(), 1, "refused requests change nothing");
+    assert_eq!(h.store.targets("a").await.unwrap().len(), 1, "refused requests change nothing");
 
     // at most ten devices
     for i in 2..=10 {
@@ -117,7 +117,7 @@ async fn subscribing_is_validated_and_limited(backend: &str) {
     }
     assert_eq!(h.call("POST", "/api/push/subscription", Some("a"), Some(b.subscription("http://127.0.0.1:9/p/11", ""))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(h.call("POST", "/api/push/subscription", Some("a"), Some(b.subscription("http://127.0.0.1:9/p/3", "UTC"))).await.0, StatusCode::NO_CONTENT, "replacing one is not adding one");
-    assert_eq!(h.store.targets("a").unwrap().len(), 10);
+    assert_eq!(h.store.targets("a").await.unwrap().len(), 10);
 
     // without a push service on the server
     let off = harness(backend, None);
@@ -131,7 +131,7 @@ async fn the_real_channel_refuses_addresses_inside_the_network(backend: &str) {
         let (s, _) = h.call("POST", "/api/push/subscription", Some("a"), Some(b.subscription(endpoint, ""))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{endpoint}");
     }
-    assert!(h.store.targets("a").unwrap().is_empty());
+    assert!(h.store.targets("a").await.unwrap().is_empty());
 }
 
 async fn nobody_can_see_or_remove_someone_elses_device(backend: &str) {
@@ -141,22 +141,22 @@ async fn nobody_can_see_or_remove_someone_elses_device(backend: &str) {
     assert_eq!(h.call("POST", "/api/push/subscription", Some("alice"), Some(sub.clone())).await.0, StatusCode::NO_CONTENT);
     // bob knows the address and tries to remove it
     assert_eq!(h.call("POST", "/api/push/unsubscribe", Some("bob"), Some(json!({ "endpoint": "http://127.0.0.1:9/shared" }))).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(h.store.targets("alice").unwrap().len(), 1, "alice's device is still signed up");
+    assert_eq!(h.store.targets("alice").await.unwrap().len(), 1, "alice's device is still signed up");
     // bob signing up the same address gets a separate record and does not replace alice's
     let other = Browser::new();
     assert_eq!(h.call("POST", "/api/push/subscription", Some("bob"), Some(other.subscription("http://127.0.0.1:9/shared", "Asia/Tokyo"))).await.0, StatusCode::NO_CONTENT);
-    let (a, bo) = (h.store.targets("alice").unwrap(), h.store.targets("bob").unwrap());
+    let (a, bo) = (h.store.targets("alice").await.unwrap(), h.store.targets("bob").await.unwrap());
     assert_eq!((a[0].tz.as_str(), bo[0].tz.as_str()), ("UTC", "Asia/Tokyo"));
     assert_ne!(a[0].data, bo[0].data);
     // an administrator is not special here either
     assert_eq!(h.call("POST", "/api/push/unsubscribe", Some("root"), Some(json!({ "endpoint": "http://127.0.0.1:9/shared" }))).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(h.store.targets("alice").unwrap().len(), 1);
+    assert_eq!(h.store.targets("alice").await.unwrap().len(), 1);
     // and removing your own works, twice
     for _ in 0..2 {
         assert_eq!(h.call("POST", "/api/push/unsubscribe", Some("alice"), Some(json!({ "endpoint": "http://127.0.0.1:9/shared" }))).await.0, StatusCode::NO_CONTENT);
     }
-    assert!(h.store.targets("alice").unwrap().is_empty());
-    assert_eq!(h.store.targets("bob").unwrap().len(), 1);
+    assert!(h.store.targets("alice").await.unwrap().is_empty());
+    assert_eq!(h.store.targets("bob").await.unwrap().len(), 1);
 }
 
 /// A fake push service: records what it is sent, answers 201.
@@ -207,7 +207,7 @@ async fn a_due_reminder_reaches_the_signed_up_browser_and_only_that_browser(back
     let records: Arc<dyn NotifyRecords> = h.store.clone();
     let channel: Arc<dyn Channel> = Arc::new(WebPush::allowing_local(Vapid::generate("mailto:test@example.com")));
     let sender = ReminderDispatcher::new(records, vec![channel]).with_clock(|| 1_000_000);
-    let r = sender.tick().unwrap();
+    let r = sender.tick().await.unwrap();
     assert_eq!((r.due, r.delivered, r.moved_on), (2, 2, 2));
 
     let bodies: Vec<Value> = received.lock().unwrap().iter().map(|m| serde_json::from_slice(&chuck_webpush::decrypt(m, &alice.secret, &alice.auth).unwrap()).unwrap()).collect();
@@ -224,7 +224,7 @@ async fn a_due_reminder_reaches_the_signed_up_browser_and_only_that_browser(back
     let find = |id: &Value| notes["notes"].as_array().unwrap().iter().find(|n| n["id"] == *id).unwrap().clone();
     assert_eq!(find(&once["id"])["reminder_done"], true);
     assert_eq!((find(&daily["id"])["reminder_done"].clone(), find(&daily["id"])["remind_at"].clone()), (json!(false), json!(200 + 86_400 * 12)));
-    assert_eq!(sender.tick().unwrap().delivered, 0, "nothing is sent twice");
+    assert_eq!(sender.tick().await.unwrap().delivered, 0, "nothing is sent twice");
     assert_eq!(received.lock().unwrap().len(), 2);
 }
 

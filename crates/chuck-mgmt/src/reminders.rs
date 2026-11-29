@@ -51,29 +51,29 @@ impl ReminderDispatcher {
         self
     }
 
-    pub fn tick(&self) -> Result<TickReport> {
+    pub async fn tick(&self) -> Result<TickReport> {
         let now = (self.now)();
-        let due = self.records.due_reminders(now, BATCH)?;
+        let due = self.records.due_reminders(now, BATCH).await?;
         let mut report = TickReport { due: due.len(), ..Default::default() };
         for d in due {
-            self.handle(&d, now, &mut report)?;
+            self.handle(&d, now, &mut report).await?;
         }
         Ok(report)
     }
 
-    fn handle(&self, d: &DueReminder, now: i64, report: &mut TickReport) -> Result<()> {
-        let targets = self.records.targets(&d.owner)?;
+    async fn handle(&self, d: &DueReminder, now: i64, report: &mut TickReport) -> Result<()> {
+        let targets = self.records.targets(&d.owner).await?;
         let message = Message { id: d.id.clone(), title: "Reminder".into(), body: d.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(BODY_CHARS).collect() };
         let (mut delivered, mut tried_and_failed) = (0, 0);
         for t in &targets {
             let Some(ch) = self.channels.iter().find(|c| c.name() == t.channel) else { continue };
-            match ch.deliver(t, &message) {
+            match ch.deliver(t, &message).await {
                 Ok(()) => {
                     delivered += 1;
                     report.delivered += 1;
                 }
                 Err(DeliveryError::Gone) => {
-                    if self.records.delete_target(&d.owner, &t.channel, &t.key)? {
+                    if self.records.delete_target(&d.owner, &t.channel, &t.key).await? {
                         report.targets_removed += 1;
                     }
                 }
@@ -94,7 +94,7 @@ impl ReminderDispatcher {
                 }
                 None => (d.remind_at, true),
             };
-            if self.records.advance_reminder(&d.owner, &d.id, d.remind_at, next, done, now)? {
+            if self.records.advance_reminder(&d.owner, &d.id, d.remind_at, next, done, now).await? {
                 report.moved_on += 1;
             }
         } else {

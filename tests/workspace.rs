@@ -13,7 +13,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("chuck-mgmt", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-store-sqlite", &["chuck-core", "chuck-data", "chuck-control"]),
     ("chuck-testkit", &["chuck-core", "chuck-data", "chuck-control"]),
-    ("chuck-webpush", &["chuck-data"]),
+    ("chuck-webpush", &["chuck-core", "chuck-data"]),
     ("chuck-lambda", &["chuck-core", "chuck-data", "chuck-control", "chuck-http", "chuck-testkit"]),
     ("chuck-http", &["chuck-core", "chuck-data", "chuck-control", "chuck-mgmt", "chuck-webpush"]),
 ];
@@ -165,4 +165,31 @@ fn only_the_sqlite_crate_knows_sqlite() {
     }
     let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
     assert_eq!(lib.matches("SqliteStore").count(), 1, "src/lib.rs names SqliteStore once, to register the built-in backend");
+}
+
+/// The conversion to async is finished and stays finished: the HTTP edge does not wrap storage calls in `spawn_blocking`, and the
+/// old closure-style `transact` is gone.
+#[test]
+fn storage_is_awaited_not_blocked_on() {
+    fn scan(dir: &std::path::Path, bad: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                scan(&p, bad);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                for banned in ["spawn_blocking", ".transact(", "fn transact"] {
+                    if text.contains(banned) {
+                        bad.push(format!("{} uses `{banned}`", p.display()));
+                    }
+                }
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut bad = Vec::new();
+    for d in ["crates", "src"] {
+        scan(&root.join(d), &mut bad);
+    }
+    assert!(bad.is_empty(), "{bad:?}");
 }

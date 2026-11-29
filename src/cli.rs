@@ -11,7 +11,7 @@ precision and recall at each confidence cutoff, and whether the stated confidenc
 Uses the storage backend named by $CHUCK_STORE (default sqlite).";
 
 /// Returns the process exit code.
-pub fn eval_tags(args: &[String]) -> i32 {
+pub async fn eval_tags(args: &[String]) -> i32 {
     let mut opts = Options::from_env();
     let mut owner: Option<String> = None;
     let mut it = args.iter();
@@ -45,7 +45,7 @@ pub fn eval_tags(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let owners = match store.owners() {
+    let owners = match store.owners().await {
         Ok(o) => o,
         Err(e) => {
             eprintln!("cannot read {db}: {e:?}");
@@ -67,7 +67,7 @@ pub fn eval_tags(args: &[String]) -> i32 {
             return 2;
         }
     };
-    match training_docs(&*store, &owner) {
+    match training_docs(&*store, &owner).await {
         Ok(docs) => {
             println!("owner: {owner}\n");
             print!("{}", tagging::evaluate(&docs));

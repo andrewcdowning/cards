@@ -12,80 +12,80 @@ fn note(body: &str) -> NoteInput {
 }
 
 /// The same story against any backend that is both a store and a tag source.
-fn story(store: &dyn NoteStore, source: &dyn TagSource, cache: &ModelCache) {
+async fn story(store: &dyn NoteStore, source: &dyn TagSource, cache: &ModelCache) {
     for i in 0..4 {
-        store.create("ann", &note(&format!("deploy the lambda stack {i} #aws"))).unwrap();
-        store.create("bob", &note(&format!("buy milk and eggs {i} #home"))).unwrap();
+        store.create("ann", &note(&format!("deploy the lambda stack {i} #aws"))).await.unwrap();
+        store.create("bob", &note(&format!("buy milk and eggs {i} #home"))).await.unwrap();
     }
     let svc = || TagModelService::new(source, cache);
-    svc().suggest("ann", "lambda").unwrap();
-    svc().suggest("bob", "milk").unwrap();
+    svc().suggest("ann", "lambda").await.unwrap();
+    svc().suggest("bob", "milk").await.unwrap();
     assert_eq!(cache.trained(), 2, "one model per user");
 
-    svc().suggest("ann", "lambda again").unwrap();
-    svc().suggest("bob", "milk again").unwrap();
+    svc().suggest("ann", "lambda again").await.unwrap();
+    svc().suggest("bob", "milk again").await.unwrap();
     assert_eq!(cache.trained(), 2, "nothing changed, so nothing is retrained");
 
-    store.create("bob", &note("another #home card")).unwrap();
-    svc().suggest("ann", "lambda").unwrap();
+    store.create("bob", &note("another #home card")).await.unwrap();
+    svc().suggest("ann", "lambda").await.unwrap();
     assert_eq!(cache.trained(), 2, "bob's new card does not touch ann's model");
-    svc().suggest("bob", "milk").unwrap();
+    svc().suggest("bob", "milk").await.unwrap();
     assert_eq!(cache.trained(), 3, "bob's own model is rebuilt");
 
     // editing and deleting count as changes too, and only for the owner
-    let ann_card = store.list("ann", &Default::default()).unwrap()[0].id.clone();
-    store.update("ann", &ann_card, &note("now about gardening #garden")).unwrap();
-    svc().suggest("bob", "milk").unwrap();
+    let ann_card = store.list("ann", &Default::default()).await.unwrap()[0].id.clone();
+    store.update("ann", &ann_card, &note("now about gardening #garden")).await.unwrap();
+    svc().suggest("bob", "milk").await.unwrap();
     assert_eq!(cache.trained(), 3);
-    svc().suggest("ann", "lambda").unwrap();
+    svc().suggest("ann", "lambda").await.unwrap();
     assert_eq!(cache.trained(), 4);
-    store.delete("ann", &ann_card).unwrap();
-    svc().suggest("ann", "lambda").unwrap();
+    store.delete("ann", &ann_card).await.unwrap();
+    svc().suggest("ann", "lambda").await.unwrap();
     assert_eq!(cache.trained(), 5);
 
     // feedback and rules change suggestions but not what the model learned from
-    store.record_suggestion_feedback("ann", "aws", true, 0.9).unwrap();
-    store.add_rule("ann", "lambda", "aws").unwrap();
-    svc().suggest("ann", "lambda").unwrap();
+    store.record_suggestion_feedback("ann", "aws", true, 0.9).await.unwrap();
+    store.add_rule("ann", "lambda", "aws").await.unwrap();
+    svc().suggest("ann", "lambda").await.unwrap();
     assert_eq!(cache.trained(), 5);
 }
 
-#[test]
-fn sqlite_retrains_only_the_owner_who_changed() {
+#[tokio::test]
+async fn sqlite_retrains_only_the_owner_who_changed() {
     let store = SqliteStore::open(":memory:").unwrap();
-    story(&store, &store, &ModelCache::default());
+    story(&store, &store, &ModelCache::default()).await;
 }
 
-#[test]
-fn memory_backend_retrains_only_the_owner_who_changed() {
+#[tokio::test]
+async fn memory_backend_retrains_only_the_owner_who_changed() {
     let store = MemStore::new();
-    story(&store, store.records(), &ModelCache::default());
+    story(&store, store.records(), &ModelCache::default()).await;
 }
 
-#[test]
-fn the_cache_is_bounded_and_keeps_recently_used_models() {
+#[tokio::test]
+async fn the_cache_is_bounded_and_keeps_recently_used_models() {
     let store = SqliteStore::open(":memory:").unwrap();
     let cache = ModelCache::new(3);
     let svc = || TagModelService::new(&store, &cache);
     for u in ["u1", "u2", "u3"] {
-        store.create(u, &note(&format!("{u} writes about things #t"))).unwrap();
-        svc().suggest(u, "things").unwrap();
+        store.create(u, &note(&format!("{u} writes about things #t"))).await.unwrap();
+        svc().suggest(u, "things").await.unwrap();
     }
     assert_eq!(cache.len(), 3);
-    svc().suggest("u1", "things").unwrap(); // u1 is now the most recently used; u2 is the oldest
-    store.create("u4", &note("u4 writes about things #t")).unwrap();
-    svc().suggest("u4", "things").unwrap();
+    svc().suggest("u1", "things").await.unwrap(); // u1 is now the most recently used; u2 is the oldest
+    store.create("u4", &note("u4 writes about things #t")).await.unwrap();
+    svc().suggest("u4", "things").await.unwrap();
     assert_eq!(cache.len(), 3, "never more than the capacity");
     let before = cache.trained();
-    svc().suggest("u1", "things").unwrap();
-    svc().suggest("u3", "things").unwrap();
+    svc().suggest("u1", "things").await.unwrap();
+    svc().suggest("u3", "things").await.unwrap();
     assert_eq!(cache.trained(), before, "u1 and u3 are still cached");
-    svc().suggest("u2", "things").unwrap();
+    svc().suggest("u2", "things").await.unwrap();
     assert_eq!(cache.trained(), before + 1, "u2 was the one dropped");
 }
 
-#[test]
-fn deleting_an_account_forgets_its_model() {
+#[tokio::test]
+async fn deleting_an_account_forgets_its_model() {
     use chuck::auth::Identity;
     use chuck::blob::MemBlobStore;
     use chuck::control::{AccountRecords, AccountService, OwnerPurger, OwnerRecords};
@@ -94,10 +94,10 @@ fn deleting_an_account_forgets_its_model() {
     let records: Arc<dyn OwnerRecords> = store.clone();
     let accounts_store: Arc<dyn AccountRecords> = store.clone();
     let accounts = AccountService::new(accounts_store, Arc::new(OwnerPurger::new(records, Arc::new(MemBlobStore::new()))));
-    accounts.resolve(&Identity { id: "gone".into(), name: None }).unwrap();
-    store.create("gone", &note("secret plans #private")).unwrap();
-    store.suggest_tags("gone", "plans").unwrap();
-    accounts.delete("gone").unwrap();
-    let set = store.suggest_tags("gone", "plans").unwrap();
+    accounts.resolve(&Identity { id: "gone".into(), name: None }).await.unwrap();
+    store.create("gone", &note("secret plans #private")).await.unwrap();
+    store.suggest_tags("gone", "plans").await.unwrap();
+    accounts.delete("gone").await.unwrap();
+    let set = store.suggest_tags("gone", "plans").await.unwrap();
     assert_eq!(set.tagged_notes, 0, "nothing of the old account is learned from or left in a cache");
 }

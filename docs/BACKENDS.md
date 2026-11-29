@@ -7,18 +7,33 @@ and is the shortest worked example (about 500 lines, no SQL).
 
 ## What to implement
 
-Five traits, all over plain records. `Store` is implemented for you once a type has all five.
+Five traits, all over plain records, and all async (`#[async_trait]`, so a backend can be held as `Arc<dyn Store>`). `Store` is implemented for you once a type has all five.
 
 | Trait | Crate | What it is for |
 | --- | --- | --- |
-| `NoteRecords` (with `RecordTx`) | `chuck-data` | Cards, tags, rules and attachments. `transact(f)` runs `f` as one atomic unit. About 25 small operations (insert, get, query, delete, positions, counts). No rules: ordering, update semantics, limits and search terms are decided by `NoteService`. |
+| `NoteRecords` (with `RecordTx`) | `chuck-data` | Cards, tags, rules and attachments. `begin()` starts one atomic unit of work, a `RecordTx` with async methods and `commit()`. About 25 small operations (insert, get, query, delete, positions, counts). No rules: ordering, update semantics, limits and search terms are decided by `NoteService`. |
 | `TagSource` | `chuck-data` | The plain questions tag suggestions ask: card text, rules, feedback, a per-owner version that changes when card text changes. |
 | `AccountRecords` | `chuck-control` | Account rows: get, insert-if-absent, update profile, set status, list, remove. |
 | `OwnerRecords` | `chuck-data` (re-exported by `chuck-control`) | What the data plane tells the control plane: usage counts, the names of the owner's files, and purging an owner. |
 | `NotifyRecords` | `chuck-data` | Where each person wants reminders sent (targets), which reminders are due for them, a compare-and-set to move one on, and server settings such as the push signing key. See `docs/REMINDERS.md`. |
 
-Then the glue, which is a few lines: `HasRecords` and `HasTagModel` on your store type, and inside `impl NoteStore for YourStore`
-the two macros `chuck_data::note_service_methods!();` and `chuck_data::tag_service_methods!();`. See the end of `mem.rs`.
+Then the glue, which is a few lines: `HasRecords` and `HasTagModel` on your store type. Anything with both is a `NoteStore`
+automatically (a blanket impl in `chuck-data`), so there is nothing else to write. See the end of `mem.rs`.
+
+## Async
+
+Every method is async and none may block the executor. How you do that is your choice:
+
+- **A network database** (DynamoDB, Postgres, ...): call its async client directly. A `RecordTx` can buffer its writes and send
+  them as one batch in `commit`, with reads inside it seeing its own writes.
+- **An embedded database with a blocking API** (SQLite, as here): keep the connection on one dedicated thread and send it
+  closures with a one-shot reply (`futures-channel`). A unit of work is a session on that thread: while it is open the thread
+  serves only it, which is the same serialisation a mutex gave, without holding a lock across an `await`. See
+  `chuck-store-sqlite`.
+- **Anything else blocking**: `chuck_core::blocking::run(f)` runs a closure on its own thread and returns a future.
+
+The lower crates have no async runtime (no tokio); `tests/workspace.rs` checks. The services never hold a unit of work open
+while waiting on files or the network, because a backend may serve only one at a time.
 
 ## What the traits promise
 
@@ -26,9 +41,10 @@ These are written next to the methods (`records.rs`, `tagmodel.rs`, `chuck-contr
 
 - **Owners are separate worlds.** Every method takes the owner. An id that belongs to someone else behaves exactly like an id
   that does not exist: not found, never "forbidden", never a different error.
-- **A unit of work is atomic.** If the closure given to `transact` returns an error, or panics, nothing it wrote is kept.
-  SQLite uses a transaction; the in-memory backend works on a copy and swaps it in on success; a key-value store would batch
-  its writes into one transactional write.
+- **A unit of work is atomic.** A `RecordTx` that is dropped without `commit` (an error returned early, a panic, or the task
+  being cancelled) keeps nothing, and releases the backend for the next one. SQLite uses a transaction that rolls back on drop;
+  the in-memory backend works on a copy and swaps it in on commit; a key-value store would batch its writes into one
+  transactional write. `tests/concurrency.rs` and `tests/mem_conformance.rs` check these on both backends.
 - **The service makes ids and timestamps.** A backend stores them as given and never makes ids of its own.
 - **Positions are text and sort bytewise.** Cards are ordered by the `position` string, highest first, then by id. In
   databases with locale-aware collations, give the column the plain binary one (`"C"` in Postgres), or order will not match.

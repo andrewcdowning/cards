@@ -6,6 +6,7 @@ description = "Browser push (Web Push, RFC 8030/8291/8292) as a reminder deliver
 publish = false
 
 [dependencies]
+chuck-core = { path = "../chuck-core" }
 chuck-data = { path = "../chuck-data" }
 serde_json = { workspace = true }
 base64 = { workspace = true }
@@ -16,3 +17,4 @@ hkdf = "0.12"
 aes-gcm = "0.10"
 rand_core = { version = "0.6", features = ["getrandom"] }
 url = "2"
+async-trait = { workspace = true }

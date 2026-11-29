@@ -20,6 +20,7 @@ jsonwebtoken = "9"
 base64 = "0.22"
 ureq = "2"
 sha2 = "0.10"
+async-trait = "0.1"
 
 [dependencies]
 axum = { workspace = true }
@@ -34,6 +35,8 @@ chuck-http = { path = "crates/chuck-http" }
 chuck-webpush = { path = "crates/chuck-webpush" }
 
 [dev-dependencies]
+futures-util = "0.3"
+async-trait = { workspace = true }
 chuck-testkit = { path = "crates/chuck-testkit" }
 rusqlite = { workspace = true }
 tower = { version = "0.5", features = ["util"] }

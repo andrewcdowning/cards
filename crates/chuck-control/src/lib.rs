@@ -9,6 +9,7 @@
 //! request), then everything it owns is purged from the data plane, and only then is the account record removed. If the
 //! purge fails the account stays `deleting` and the same call can be repeated.
 
+use async_trait::async_trait;
 use chuck_core::model::Identity;
 use chuck_data::blob::BlobStore;
 use chuck_data::store::{Result, StoreError, User, UserSummary};
@@ -100,26 +101,28 @@ impl From<&User> for Principal {
 }
 
 /// Thin storage for account records.
+#[async_trait]
 pub trait AccountRecords: Send + Sync + 'static {
-    fn account(&self, id: &str) -> Result<Option<User>>;
+    async fn account(&self, id: &str) -> Result<Option<User>>;
     /// Stores a new account. False (and nothing written) if the id already exists.
-    fn insert_account_if_absent(&self, u: &User) -> Result<bool>;
+    async fn insert_account_if_absent(&self, u: &User) -> Result<bool>;
     /// Changes the name, role and last-seen time only, never the status, so a profile update cannot undo a concurrent
     /// disable.
-    fn update_account_profile(&self, id: &str, display_name: Option<&str>, role: &str, last_seen_at: Option<i64>) -> Result<()>;
+    async fn update_account_profile(&self, id: &str, display_name: Option<&str>, role: &str, last_seen_at: Option<i64>) -> Result<()>;
     /// False if there is no such account.
-    fn set_account_status(&self, id: &str, status: &str) -> Result<bool>;
+    async fn set_account_status(&self, id: &str, status: &str) -> Result<bool>;
     /// In order of creation.
-    fn list_accounts(&self) -> Result<Vec<User>>;
+    async fn list_accounts(&self) -> Result<Vec<User>>;
     /// False if there is no such account.
-    fn remove_account(&self, id: &str) -> Result<bool>;
+    async fn remove_account(&self, id: &str) -> Result<bool>;
 }
 
 /// The data plane as the control plane sees it: usage, and erasing an owner completely (files included).
+#[async_trait]
 pub trait OwnerData: Send + Sync + 'static {
-    fn usage(&self, owner: &str) -> Result<Usage>;
+    async fn usage(&self, owner: &str) -> Result<Usage>;
     /// Idempotent, and safe to repeat after a failure.
-    fn purge(&self, owner: &str) -> Result<()>;
+    async fn purge(&self, owner: &str) -> Result<()>;
 }
 
 /// Erases an owner's files, then their records. Files go first so that a retry after a crash can still find their keys:
@@ -135,16 +138,17 @@ impl OwnerPurger {
     }
 }
 
+#[async_trait]
 impl OwnerData for OwnerPurger {
-    fn usage(&self, owner: &str) -> Result<Usage> {
-        self.records.usage(owner)
+    async fn usage(&self, owner: &str) -> Result<Usage> {
+        self.records.usage(owner).await
     }
 
-    fn purge(&self, owner: &str) -> Result<()> {
-        for key in self.records.blob_keys(owner)? {
-            self.blobs.delete(&key).map_err(|e| StoreError::Other(format!("deleting file {key}: {e}")))?;
+    async fn purge(&self, owner: &str) -> Result<()> {
+        for key in self.records.blob_keys(owner).await? {
+            self.blobs.delete(&key).await.map_err(|e| StoreError::Other(format!("deleting file {key}: {e}")))?;
         }
-        self.records.purge_rows(owner)
+        self.records.purge_rows(owner).await
     }
 }
 
@@ -210,28 +214,28 @@ impl AccountService {
     /// The account for a signed-in identity. Creates it on first sight, keeps its role in step with the configured
     /// administrators, remembers the display name, and records activity (at most every few minutes; a refused account
     /// does not count as active). Reads from a short-lived cache when it can.
-    pub fn resolve(&self, who: &Identity) -> Result<Principal> {
+    pub async fn resolve(&self, who: &Identity) -> Result<Principal> {
         if let Some(p) = self.cached(&who.id) {
             return Ok(p);
         }
         let t = (self.now)();
         let role = if self.admins.contains(&who.id) { "admin" } else { "user" };
-        let user = match self.accounts.account(&who.id)? {
+        let user = match self.accounts.account(&who.id).await? {
             Some(cur) => {
                 let name = who.name.clone().or_else(|| cur.display_name.clone());
                 let stale = cur.last_seen_at.map_or(true, |s| t - s >= ACTIVITY_INTERVAL_SECS);
                 let last_seen = if cur.status == "active" && stale { Some(t) } else { cur.last_seen_at };
                 if cur.role != role || name != cur.display_name || last_seen != cur.last_seen_at {
-                    self.accounts.update_account_profile(&who.id, name.as_deref(), role, last_seen)?;
+                    self.accounts.update_account_profile(&who.id, name.as_deref(), role, last_seen).await?;
                 }
                 User { display_name: name, role: role.into(), last_seen_at: last_seen, ..cur }
             }
             None => {
                 let u = User { id: who.id.clone(), display_name: who.name.clone(), role: role.into(), status: "active".into(), created_at: t, last_seen_at: Some(t) };
-                if self.accounts.insert_account_if_absent(&u)? {
+                if self.accounts.insert_account_if_absent(&u).await? {
                     u
                 } else {
-                    self.accounts.account(&who.id)?.ok_or(StoreError::NotFound)?
+                    self.accounts.account(&who.id).await?.ok_or(StoreError::NotFound)?
                 }
             }
         };
@@ -240,39 +244,39 @@ impl AccountService {
         Ok(p)
     }
 
-    pub fn get(&self, id: &str) -> Result<User> {
-        self.accounts.account(id)?.ok_or(StoreError::NotFound)
+    pub async fn get(&self, id: &str) -> Result<User> {
+        self.accounts.account(id).await?.ok_or(StoreError::NotFound)
     }
 
     /// Accounts with counts and sizes from the data plane. Never any content.
-    pub fn summaries(&self) -> Result<Vec<UserSummary>> {
+    pub async fn summaries(&self) -> Result<Vec<UserSummary>> {
         let mut out = Vec::new();
-        for user in self.accounts.list_accounts()? {
-            let u = self.data.usage(&user.id)?;
+        for user in self.accounts.list_accounts().await? {
+            let u = self.data.usage(&user.id).await?;
             out.push(UserSummary { user, notes: u.notes, attachments: u.attachments, storage_bytes: u.storage_bytes });
         }
         Ok(out)
     }
 
     /// Disables or enables an account. Takes effect at once in this process.
-    pub fn set_active(&self, id: &str, active: bool) -> Result<User> {
-        let cur = self.get(id)?;
+    pub async fn set_active(&self, id: &str, active: bool) -> Result<User> {
+        let cur = self.get(id).await?;
         if AccountStatus::parse(&cur.status) == AccountStatus::Deleting {
             return Err(StoreError::Conflict("this account is being deleted".into()));
         }
-        self.accounts.set_account_status(id, if active { "active" } else { "disabled" })?;
+        self.accounts.set_account_status(id, if active { "active" } else { "disabled" }).await?;
         self.forget(id);
-        self.get(id)
+        self.get(id).await
     }
 
     /// Erases the account and everything it owns. See the module notes for the order of steps. Repeating the call after
     /// a failure finishes the job; after success the account no longer exists and the call is `NotFound`.
-    pub fn delete(&self, id: &str) -> Result<()> {
-        self.get(id)?;
-        self.accounts.set_account_status(id, "deleting")?;
+    pub async fn delete(&self, id: &str) -> Result<()> {
+        self.get(id).await?;
+        self.accounts.set_account_status(id, "deleting").await?;
         self.forget(id);
-        self.data.purge(id)?;
-        self.accounts.remove_account(id)?;
+        self.data.purge(id).await?;
+        self.accounts.remove_account(id).await?;
         self.forget(id);
         Ok(())
     }

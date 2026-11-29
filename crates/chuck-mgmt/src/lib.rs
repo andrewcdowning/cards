@@ -53,9 +53,9 @@ pub struct SweepReport {
 /// Order matters: the files are listed first and the references read second, so a file stored after the listing is never
 /// considered, and one stored before it but not yet attached is protected by its fresh modified time. The modified time
 /// is checked once more just before each delete.
-pub fn sweep_orphans(records: &dyn OwnerRecords, blobs: &dyn BlobStore, grace_secs: i64, now: i64) -> chuck_data::store::Result<SweepReport> {
-    let files = blobs.list().map_err(|e| StoreError::Other(format!("listing files: {e}")))?;
-    let referenced: HashSet<String> = records.all_blob_keys()?.into_iter().collect();
+pub async fn sweep_orphans(records: &dyn OwnerRecords, blobs: &dyn BlobStore, grace_secs: i64, now: i64) -> chuck_data::store::Result<SweepReport> {
+    let files = blobs.list().await.map_err(|e| StoreError::Other(format!("listing files: {e}")))?;
+    let referenced: HashSet<String> = records.all_blob_keys().await?.into_iter().collect();
     let mut report = SweepReport { scanned: files.len(), ..Default::default() };
     for f in files {
         if referenced.contains(&f.key) {
@@ -66,7 +66,7 @@ pub fn sweep_orphans(records: &dyn OwnerRecords, blobs: &dyn BlobStore, grace_se
             continue;
         }
         // Someone may have stored the same content again since the listing.
-        match blobs.modified(&f.key) {
+        match blobs.modified(&f.key).await {
             Ok(Some(m)) if now - m < grace_secs => {
                 report.too_new += 1;
                 continue;
@@ -78,7 +78,7 @@ pub fn sweep_orphans(records: &dyn OwnerRecords, blobs: &dyn BlobStore, grace_se
             }
             Ok(Some(_)) => {}
         }
-        match blobs.delete(&f.key) {
+        match blobs.delete(&f.key).await {
             Ok(()) => report.removed += 1,
             Err(e) => {
                 eprintln!("could not delete unused file {}: {e}", f.key);
@@ -116,37 +116,37 @@ impl AdminService {
     }
 
     /// Accounts with counts and sizes. Never any content.
-    pub fn accounts(&self, actor: &Principal) -> AdminResult<Vec<UserSummary>> {
+    pub async fn accounts(&self, actor: &Principal) -> AdminResult<Vec<UserSummary>> {
         Self::require_admin(actor)?;
-        Ok(self.accounts.summaries()?)
+        Ok(self.accounts.summaries().await?)
     }
 
     /// Disables or enables another account. An administrator cannot do this to their own account.
-    pub fn set_active(&self, actor: &Principal, id: &str, active: bool) -> AdminResult<User> {
+    pub async fn set_active(&self, actor: &Principal, id: &str, active: bool) -> AdminResult<User> {
         Self::require_admin(actor)?;
         if id == actor.id {
             return Err(AdminError::Invalid("you cannot disable your own account".into()));
         }
-        Ok(self.accounts.set_active(id, active)?)
+        Ok(self.accounts.set_active(id, active).await?)
     }
 
     /// Deletes another account and everything it owns. To delete one's own account, use the self-service command.
-    pub fn delete_account(&self, actor: &Principal, id: &str) -> AdminResult<()> {
+    pub async fn delete_account(&self, actor: &Principal, id: &str) -> AdminResult<()> {
         Self::require_admin(actor)?;
         if id == actor.id {
             return Err(AdminError::Invalid("to delete your own account use Delete my account".into()));
         }
-        Ok(self.accounts.delete(id)?)
+        Ok(self.accounts.delete(id).await?)
     }
 
     /// Deletes unused files on request.
-    pub fn sweep(&self, actor: &Principal) -> AdminResult<SweepReport> {
+    pub async fn sweep(&self, actor: &Principal) -> AdminResult<SweepReport> {
         Self::require_admin(actor)?;
-        Ok(self.sweep_unattended(SWEEP_GRACE_SECS)?)
+        Ok(self.sweep_unattended(SWEEP_GRACE_SECS).await?)
     }
 
     /// The scheduled form of the sweep, which has no human caller.
-    pub fn sweep_unattended(&self, grace_secs: i64) -> chuck_data::store::Result<SweepReport> {
-        sweep_orphans(&*self.records, &*self.blobs, grace_secs, (self.now)())
+    pub async fn sweep_unattended(&self, grace_secs: i64) -> chuck_data::store::Result<SweepReport> {
+        sweep_orphans(&*self.records, &*self.blobs, grace_secs, (self.now)()).await
     }
 }

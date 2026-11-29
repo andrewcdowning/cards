@@ -194,14 +194,14 @@ async fn files_dedupe_per_user_and_are_cleaned_up(backend: &str) {
     // removing one of alice's two uses keeps the file; removing the last use leaves it for the sweeper
     let (s, _, _) = a.call("DELETE", &format!("/api/media/{a1}"), Some("alice"), vec![], false).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
-    assert_eq!(a.admin.sweep_unattended(0).unwrap().removed, 0);
+    assert_eq!(a.admin.sweep_unattended(0).await.unwrap().removed, 0);
     assert_eq!(a.files(), 2, "still used by the other card");
     let (s, _, _) = a.call("DELETE", &format!("/api/notes/{c2}"), Some("alice"), vec![], false).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     assert_eq!(a.files(), 2, "the file stays until the sweeper runs");
-    let young = a.admin.sweep_unattended(chuck::admin::SWEEP_GRACE_SECS).unwrap();
+    let young = a.admin.sweep_unattended(chuck::admin::SWEEP_GRACE_SECS).await.unwrap();
     assert_eq!((young.removed, young.too_new), (0, 1), "a file written moments ago is not swept yet");
-    assert_eq!(a.admin.sweep_unattended(0).unwrap().removed, 1);
+    assert_eq!(a.admin.sweep_unattended(0).await.unwrap().removed, 1);
     assert_eq!(a.files(), 1, "only bob's copy remains");
 
     // a media card may lose its text, a plain card may not

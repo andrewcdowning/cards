@@ -11,6 +11,7 @@
 //! address it is, `data` holds whatever the channel needs to reach it (for browser push, the encryption keys).
 
 use crate::store::Result;
+use async_trait::async_trait;
 
 /// Somewhere to send a person's notifications.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,11 +45,13 @@ pub enum DeliveryError {
     Failed(String),
 }
 
-/// One way of reaching someone. Synchronous on purpose, like the store traits: the dispatcher runs it on a worker thread.
+/// One way of reaching someone. Async, so a channel that talks to an async client needs no adapter; one that has only a
+/// blocking client can use `chuck_core::blocking::run`.
+#[async_trait]
 pub trait Channel: Send + Sync + 'static {
     /// The name stored in `Target::channel`.
     fn name(&self) -> &'static str;
-    fn deliver(&self, target: &Target, message: &Message) -> std::result::Result<(), DeliveryError>;
+    async fn deliver(&self, target: &Target, message: &Message) -> std::result::Result<(), DeliveryError>;
 }
 
 /// A reminder that has come due for someone who has at least one target.
@@ -61,19 +64,20 @@ pub struct DueReminder {
     pub repeat: Option<String>,
 }
 
+#[async_trait]
 pub trait NotifyRecords: Send + Sync + 'static {
     /// Adds a target, or replaces the one with the same owner, channel and key.
-    fn put_target(&self, owner: &str, target: &Target) -> Result<()>;
+    async fn put_target(&self, owner: &str, target: &Target) -> Result<()>;
     /// All of the owner's targets, oldest first.
-    fn targets(&self, owner: &str) -> Result<Vec<Target>>;
+    async fn targets(&self, owner: &str) -> Result<Vec<Target>>;
     /// Removes one target. False if there was none.
-    fn delete_target(&self, owner: &str, channel: &str, key: &str) -> Result<bool>;
+    async fn delete_target(&self, owner: &str, channel: &str, key: &str) -> Result<bool>;
     /// Reminders with `remind_at <= now` that are not done, for owners who have at least one target, soonest first.
-    fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>>;
+    async fn due_reminders(&self, now: i64, limit: usize) -> Result<Vec<DueReminder>>;
     /// Moves a due reminder on: sets its time to `remind_at` and marks it done if `done`. Only if the card still has
     /// `expect_remind_at` and is not done, so two dispatchers (or a dispatcher and an open page) cannot both handle one
     /// reminder. False means someone else already did.
-    fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool>;
-    /// The server setting `key`, creating it with `init()` first if it does not exist. Two callers racing get the same value.
-    fn setting_or_init(&self, key: &str, init: &dyn Fn() -> String) -> Result<String>;
+    async fn advance_reminder(&self, owner: &str, id: &str, expect_remind_at: i64, remind_at: i64, done: bool, now: i64) -> Result<bool>;
+    /// The server setting `key`, creating it with `init` first if it does not exist. Two callers racing get the same value.
+    async fn setting_or_init(&self, key: &str, init: String) -> Result<String>;
 }

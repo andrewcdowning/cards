@@ -279,6 +279,7 @@ dependencies = [
 name = "chuck"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64",
  "chrono",
@@ -291,6 +292,7 @@ dependencies = [
  "chuck-store-sqlite",
  "chuck-testkit",
  "chuck-webpush",
+ "futures-util",
  "http-body-util",
  "p256",
  "rand_core",
@@ -304,6 +306,7 @@ dependencies = [
 name = "chuck-control"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-core",
  "chuck-data",
 ]
@@ -314,6 +317,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "futures-channel",
+ "futures-executor",
  "serde",
  "serde_json",
 ]
@@ -322,7 +327,9 @@ dependencies = [
 name = "chuck-data"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-core",
+ "futures-executor",
  "serde",
  "serde_json",
  "sha2",
@@ -376,9 +383,12 @@ dependencies = [
 name = "chuck-store-sqlite"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-control",
  "chuck-core",
  "chuck-data",
+ "futures-channel",
+ "futures-executor",
  "rusqlite",
 ]
 
@@ -386,9 +396,11 @@ dependencies = [
 name = "chuck-testkit"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-control",
  "chuck-core",
  "chuck-data",
+ "futures-util",
  "serde_json",
 ]
 
@@ -397,7 +409,9 @@ name = "chuck-webpush"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "async-trait",
  "base64",
+ "chuck-core",
  "chuck-data",
  "hkdf",
  "p256",
