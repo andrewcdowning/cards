@@ -2,13 +2,14 @@
 //! every rule (what an update means, card kind, ordering, search terms, limits, tags from rules) lives in
 //! `service::NoteService`, so all backends behave alike.
 //!
-//! The unit of work is `NoteRecords::transact`: the service reads and writes through a `RecordTx` and the backend makes
-//! the whole closure atomic (a SQL transaction, a transactional write batch, or a swap of an in-memory copy). If the
-//! closure returns an error nothing it wrote is kept.
+//! The unit of work is `NoteRecords::begin`: the service reads and writes through the `RecordTx` it gets back and then
+//! `commit`s, and the backend makes the whole thing atomic (a SQL transaction, a transactional write batch, or a swap of an
+//! in-memory copy). A unit of work that is dropped without `commit`, or fails part way, keeps nothing.
 //!
 //! Every method takes the owner and must behave as if other owners' records do not exist: an id that belongs to someone
 //! else is the same as an id that does not exist.
 
+use async_trait::async_trait;
 use chuck_core::domain::order::Slot;
 use chuck_core::domain::schedule::Schedule;
 use crate::blob::BlobRef;
@@ -98,48 +99,56 @@ pub struct RecordQuery {
 }
 
 /// Operations inside one unit of work.
-pub trait RecordTx {
+#[async_trait]
+pub trait RecordTx: Send {
     /// Stores a new card under `n.id`. Tags in `n.tags` are stored with it; `attachments` is ignored.
-    fn insert_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()>;
+    async fn insert_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()>;
     /// One card with its tags and attachments, or None.
-    fn get_note(&mut self, owner: &str, id: &str) -> Result<Option<NoteRecord>>;
+    async fn get_note(&mut self, owner: &str, id: &str) -> Result<Option<NoteRecord>>;
     /// Replaces body, `updated_at`, schedule, `open_todos` and tags. Position, creation time and attachments are kept.
     /// NotFound if the card is not the owner's.
-    fn update_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()>;
+    async fn update_note(&mut self, owner: &str, n: &NoteRecord) -> Result<()>;
     /// Replaces only the tags. NotFound if the card is not the owner's.
-    fn set_tags(&mut self, owner: &str, id: &str, tags: &[String]) -> Result<()>;
+    async fn set_tags(&mut self, owner: &str, id: &str, tags: &[String]) -> Result<()>;
     /// Sets `updated_at` only.
-    fn touch_note(&mut self, owner: &str, id: &str, updated_at: i64) -> Result<()>;
+    async fn touch_note(&mut self, owner: &str, id: &str, updated_at: i64) -> Result<()>;
     /// Removes the card with its tags and attachments. False if it was not the owner's.
-    fn delete_note(&mut self, owner: &str, id: &str) -> Result<bool>;
+    async fn delete_note(&mut self, owner: &str, id: &str) -> Result<bool>;
     /// Cards matching the query, with tags and attachments, in the order described on `RecordQuery`. Backends should
     /// load tags and attachments for the whole page at once.
-    fn query_notes(&mut self, owner: &str, q: &RecordQuery) -> Result<Vec<NoteRecord>>;
+    async fn query_notes(&mut self, owner: &str, q: &RecordQuery) -> Result<Vec<NoteRecord>>;
     /// Position data for one card.
-    fn slot(&mut self, owner: &str, id: &str) -> Result<Option<Slot>>;
+    async fn slot(&mut self, owner: &str, id: &str) -> Result<Option<Slot>>;
     /// Position data for all of the owner's cards, in display order, with ids.
-    fn slots(&mut self, owner: &str) -> Result<Vec<(String, Slot)>>;
+    async fn slots(&mut self, owner: &str) -> Result<Vec<(String, Slot)>>;
     /// Sets one card's position. Nothing else changes: positions never need renumbering.
-    fn set_position(&mut self, owner: &str, id: &str, position: &str) -> Result<()>;
+    async fn set_position(&mut self, owner: &str, id: &str, position: &str) -> Result<()>;
     /// Tag names with how many cards use each: most used first, then by name.
-    fn tag_counts(&mut self, owner: &str) -> Result<Vec<TagCount>>;
+    async fn tag_counts(&mut self, owner: &str) -> Result<Vec<TagCount>>;
 
     /// In creation order.
-    fn rules(&mut self, owner: &str) -> Result<Vec<Rule>>;
-    fn insert_rule(&mut self, owner: &str, id: &str, pattern: &str, tag: &str, created_at: i64) -> Result<Rule>;
+    async fn rules(&mut self, owner: &str) -> Result<Vec<Rule>>;
+    async fn insert_rule(&mut self, owner: &str, id: &str, pattern: &str, tag: &str, created_at: i64) -> Result<Rule>;
     /// False if it was not the owner's.
-    fn delete_rule(&mut self, owner: &str, id: &str) -> Result<bool>;
+    async fn delete_rule(&mut self, owner: &str, id: &str) -> Result<bool>;
 
-    fn count_attachments(&mut self, owner: &str, note_id: &str) -> Result<i64>;
+    async fn count_attachments(&mut self, owner: &str, note_id: &str) -> Result<i64>;
     /// Appends to the card's attachments (display order is insertion order). The card must be the owner's.
-    fn insert_attachment(&mut self, owner: &str, id: &str, note_id: &str, a: &NewAttachment, created_at: i64) -> Result<AttachmentRecord>;
-    fn get_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>>;
+    async fn insert_attachment(&mut self, owner: &str, id: &str, note_id: &str, a: &NewAttachment, created_at: i64) -> Result<AttachmentRecord>;
+    async fn get_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>>;
     /// Sets the preview. NotFound if the attachment is not the owner's.
-    fn set_thumb(&mut self, owner: &str, id: &str, preview: &BlobRef) -> Result<()>;
-    fn delete_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>>;
+    async fn set_thumb(&mut self, owner: &str, id: &str, preview: &BlobRef) -> Result<()>;
+    async fn delete_attachment(&mut self, owner: &str, id: &str) -> Result<Option<AttachmentRecord>>;
+
+    /// Makes everything this unit of work wrote permanent, all or nothing. Dropping a `RecordTx` without calling this
+    /// discards what it wrote.
+    async fn commit(self: Box<Self>) -> Result<()>;
 }
 
+#[async_trait]
 pub trait NoteRecords: Send + Sync + 'static {
-    /// Runs `f` as one atomic unit.
-    fn transact<T>(&self, f: impl FnOnce(&mut dyn RecordTx) -> Result<T>) -> Result<T>;
+    /// Starts one atomic unit of work. Read through it and write through it, then `commit`; an error part way (or just
+    /// dropping it) leaves no trace. A backend may serialise units of work, so do not hold one open while waiting on
+    /// anything slow (files, the network).
+    async fn begin(&self) -> Result<Box<dyn RecordTx>>;
 }

@@ -20,6 +20,7 @@ jsonwebtoken = "9"
 base64 = "0.22"
 ureq = "2"
 sha2 = "0.10"
+async-trait = "0.1"
 
 [dependencies]
 axum = { workspace = true }

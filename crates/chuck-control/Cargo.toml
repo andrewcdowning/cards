@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 chuck-core = { path = "../chuck-core" }
 chuck-data = { path = "../chuck-data" }
+async-trait = { workspace = true }

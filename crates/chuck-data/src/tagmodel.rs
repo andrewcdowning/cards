@@ -7,6 +7,7 @@
 use chuck_core::domain::card::{extract_tags, tags_for};
 use crate::store::{FeedbackEvent, Result};
 use chuck_core::tagging::{feedback_offset, strip_hashtags, Doc, Model, SuggestionSet, MIN_DOCS_TO_CALIBRATE};
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,21 +17,22 @@ pub const MODEL_CACHE_SIZE: usize = 256;
 
 /// What a storage backend provides for tag suggestions. Every method is scoped to one owner and must not reveal anything
 /// about other owners.
+#[async_trait]
 pub trait TagSource: Send + Sync + 'static {
     /// A number that is different after any change to the text of this owner's cards (a card added, edited or removed)
     /// and unchanged by other owners' changes. It may restart at any value when the process restarts.
-    fn training_version(&self, owner: &str) -> Result<u64>;
+    async fn training_version(&self, owner: &str) -> Result<u64>;
     /// The text of all of the owner's cards.
-    fn bodies(&self, owner: &str) -> Result<Vec<String>>;
+    async fn bodies(&self, owner: &str) -> Result<Vec<String>>;
     /// The owner's auto-tag rules as `(pattern, tag)`, in creation order.
-    fn rule_pairs(&self, owner: &str) -> Result<Vec<(String, String)>>;
+    async fn rule_pairs(&self, owner: &str) -> Result<Vec<(String, String)>>;
     /// Accepted and dismissed counts per tag.
-    fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>>;
-    fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64, at: i64) -> Result<()>;
+    async fn feedback_counts(&self, owner: &str) -> Result<Vec<FeedbackCount>>;
+    async fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64, at: i64) -> Result<()>;
     /// All feedback, oldest first (part of the owner's data export).
-    fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>>;
+    async fn feedback_log(&self, owner: &str) -> Result<Vec<FeedbackEvent>>;
     /// Owners that have cards, with how many each. Used by the command-line tools.
-    fn owners(&self) -> Result<Vec<(String, i64)>>;
+    async fn owners(&self) -> Result<Vec<(String, i64)>>;
 }
 
 #[derive(Debug, Clone)]
@@ -42,9 +44,10 @@ pub struct FeedbackCount {
 
 /// Notes that carry at least one tag the user wrote, with the hashtags stripped from the text. Tags added by auto-tag
 /// rules are deliberately not labels.
-pub fn training_docs(source: &dyn TagSource, owner: &str) -> Result<Vec<Doc>> {
+pub async fn training_docs(source: &dyn TagSource, owner: &str) -> Result<Vec<Doc>> {
     Ok(source
-        .bodies(owner)?
+        .bodies(owner)
+        .await?
         .iter()
         .map(|b| Doc { labels: extract_tags(b), text: strip_hashtags(b) })
         .filter(|d| !d.labels.is_empty())
@@ -77,16 +80,19 @@ impl ModelCache {
         Self { entries: Mutex::new(HashMap::new()), capacity: capacity.max(1), tick: AtomicU64::new(0), trained: AtomicU64::new(0) }
     }
 
-    /// The cached model if it is for this version, else the result of `train`, which is then cached.
-    fn get_or_train(&self, owner: &str, version: u64, train: impl FnOnce() -> Result<Model>) -> Result<Arc<Model>> {
+    /// The cached model if it is for this version.
+    fn get(&self, owner: &str, version: u64) -> Option<Arc<Model>> {
         let tick = self.tick.fetch_add(1, Ordering::Relaxed);
-        if let Some(e) = chuck_core::sync::lock(&self.entries).get_mut(owner) {
-            if e.version == version {
-                e.last_used = tick;
-                return Ok(e.model.clone());
-            }
-        }
-        let model = Arc::new(train()?);
+        let mut entries = chuck_core::sync::lock(&self.entries);
+        let e = entries.get_mut(owner).filter(|e| e.version == version)?;
+        e.last_used = tick;
+        Some(e.model.clone())
+    }
+
+    /// Keeps a freshly trained model for this version, making room if the cache is full.
+    fn put(&self, owner: &str, version: u64, model: Model) -> Arc<Model> {
+        let tick = self.tick.fetch_add(1, Ordering::Relaxed);
+        let model = Arc::new(model);
         self.trained.fetch_add(1, Ordering::Relaxed);
         let mut entries = chuck_core::sync::lock(&self.entries);
         if !entries.contains_key(owner) && entries.len() >= self.capacity {
@@ -95,7 +101,7 @@ impl ModelCache {
             }
         }
         entries.insert(owner.to_string(), Entry { version, model: model.clone(), last_used: tick });
-        Ok(model)
+        model
     }
 
     /// Drops the owner's model (their account was deleted).
@@ -129,15 +135,18 @@ impl<'a> TagModelService<'a> {
     }
 
     /// Tags the owner already uses that fit `text`, best first, with calibrated confidence.
-    pub fn suggest(&self, owner: &str, text: &str) -> Result<SuggestionSet> {
+    pub async fn suggest(&self, owner: &str, text: &str) -> Result<SuggestionSet> {
         // Read the version first: if a card changes while we train, the model is stamped with the older version and is
         // rebuilt on the next call, never the other way round.
-        let version = self.source.training_version(owner)?;
-        let model = self.cache.get_or_train(owner, version, || Ok(Model::train(&training_docs(self.source, owner)?)))?;
+        let version = self.source.training_version(owner).await?;
+        let model = match self.cache.get(owner, version) {
+            Some(m) => m,
+            None => self.cache.put(owner, version, Model::train(&training_docs(self.source, owner).await?)),
+        };
         // Tags already written, or about to be added by a rule, are not suggestions.
-        let taken = tags_for(&self.source.rule_pairs(owner)?, text);
+        let taken = tags_for(&self.source.rule_pairs(owner).await?, text);
         let offsets: HashMap<String, f64> =
-            self.source.feedback_counts(owner)?.into_iter().map(|f| (f.tag, feedback_offset(f.accepted, f.dismissed))).collect();
+            self.source.feedback_counts(owner).await?.into_iter().map(|f| (f.tag, feedback_offset(f.accepted, f.dismissed))).collect();
         Ok(SuggestionSet {
             suggestions: model.suggest(text, &taken, &offsets),
             tagged_notes: model.docs,
@@ -147,32 +156,16 @@ impl<'a> TagModelService<'a> {
     }
 
     /// Logs that a suggestion was accepted or dismissed; this adjusts that tag's future confidence.
-    pub fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64) -> Result<()> {
-        self.source.record_feedback(owner, tag, accepted, confidence.clamp(0.0, 1.0), (self.now)())
+    pub async fn record_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64) -> Result<()> {
+        self.source.record_feedback(owner, tag, accepted, confidence.clamp(0.0, 1.0), (self.now)()).await
     }
 
-    pub fn feedback_events(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
-        self.source.feedback_log(owner)
+    pub async fn feedback_events(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
+        self.source.feedback_log(owner).await
     }
 }
 
 /// A store that can build a `TagModelService` over itself.
 pub trait HasTagModel {
     fn tag_model(&self) -> TagModelService<'_>;
-}
-
-/// Implements the suggestion methods of `NoteStore` through `HasTagModel`. Use inside `impl NoteStore for X { ... }`.
-#[macro_export]
-macro_rules! tag_service_methods {
-    () => {
-        fn suggest_tags(&self, owner: &str, text: &str) -> $crate::store::Result<$crate::tagging::SuggestionSet> {
-            $crate::tagmodel::HasTagModel::tag_model(self).suggest(owner, text)
-        }
-        fn record_suggestion_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64) -> $crate::store::Result<()> {
-            $crate::tagmodel::HasTagModel::tag_model(self).record_feedback(owner, tag, accepted, confidence)
-        }
-        fn feedback_events(&self, owner: &str) -> $crate::store::Result<Vec<$crate::store::FeedbackEvent>> {
-            $crate::tagmodel::HasTagModel::tag_model(self).feedback_events(owner)
-        }
-    };
 }

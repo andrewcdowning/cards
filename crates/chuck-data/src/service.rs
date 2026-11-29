@@ -13,6 +13,8 @@ use crate::blob::BlobRef;
 use crate::cursor::After;
 use crate::records::{NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use crate::store::*;
+use crate::tagmodel::HasTagModel;
+use async_trait::async_trait;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Most auto-tag rules one user may have.
@@ -63,12 +65,12 @@ fn to_note(r: NoteRecord) -> Note {
     }
 }
 
-fn rule_pairs(tx: &mut dyn RecordTx, owner: &str) -> Result<Vec<(String, String)>> {
-    Ok(tx.rules(owner)?.into_iter().map(|r| (r.pattern, r.tag)).collect())
+async fn rule_pairs(tx: &mut dyn RecordTx, owner: &str) -> Result<Vec<(String, String)>> {
+    Ok(tx.rules(owner).await?.into_iter().map(|r| (r.pattern, r.tag)).collect())
 }
 
-fn new_position(tx: &mut dyn RecordTx, owner: &str, open_todo: bool, due: Option<i64>) -> Result<String> {
-    let slots: Vec<_> = tx.slots(owner)?.into_iter().map(|(_, s)| s).collect();
+async fn new_position(tx: &mut dyn RecordTx, owner: &str, open_todo: bool, due: Option<i64>) -> Result<String> {
+    let slots: Vec<_> = tx.slots(owner).await?.into_iter().map(|(_, s)| s).collect();
     Ok(order::place_new(&slots, open_todo, due))
 }
 
@@ -82,51 +84,57 @@ impl<'a, R: NoteRecords> NoteService<'a, R> {
         Self { records, now }
     }
 
-    pub fn create(&self, owner: &str, input: &NoteInput) -> Result<Note> {
+    pub async fn create(&self, owner: &str, input: &NoteInput) -> Result<Note> {
         let t = (self.now)();
-        self.records.transact(|tx| {
-            let body = input.body.as_str();
-            let sch = schedule::for_new(&schedule_input(input));
-            let open = open_items(body);
-            let position = new_position(tx, owner, open > 0, sch.due_at)?;
-            let tags = tags_for(&rule_pairs(tx, owner)?, body);
-            let id = ids::new_id();
-            let rec = NoteRecord { id: id.clone(), body: body.to_string(), created_at: t, updated_at: t, schedule: sch, open_todos: open, position, tags, attachments: vec![] };
-            tx.insert_note(owner, &rec)?;
-            tx.get_note(owner, &id)?.map(to_note).ok_or(StoreError::NotFound)
-        })
+        let mut tx = self.records.begin().await?;
+        let body = input.body.as_str();
+        let sch = schedule::for_new(&schedule_input(input));
+        let open = open_items(body);
+        let position = new_position(&mut *tx, owner, open > 0, sch.due_at).await?;
+        let tags = tags_for(&rule_pairs(&mut *tx, owner).await?, body);
+        let id = ids::new_id();
+        let rec = NoteRecord { id: id.clone(), body: body.to_string(), created_at: t, updated_at: t, schedule: sch, open_todos: open, position, tags, attachments: vec![] };
+        tx.insert_note(owner, &rec).await?;
+        let note = tx.get_note(owner, &id).await?.map(to_note).ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(note)
     }
 
-    pub fn update(&self, owner: &str, id: &str, input: &NoteInput) -> Result<Note> {
+    pub async fn update(&self, owner: &str, id: &str, input: &NoteInput) -> Result<Note> {
         known(id)?;
         let t = (self.now)();
-        self.records.transact(|tx| {
-            let cur = tx.get_note(owner, id)?.ok_or(StoreError::NotFound)?;
-            let body = input.body.as_str();
-            let rec = NoteRecord {
-                body: body.to_string(),
-                updated_at: t,
-                schedule: schedule::merged(&cur.schedule, &schedule_input(input)),
-                open_todos: open_items(body),
-                tags: tags_for(&rule_pairs(tx, owner)?, body),
-                ..cur
-            };
-            tx.update_note(owner, &rec)?;
-            tx.get_note(owner, id)?.map(to_note).ok_or(StoreError::NotFound)
-        })
+        let mut tx = self.records.begin().await?;
+        let cur = tx.get_note(owner, id).await?.ok_or(StoreError::NotFound)?;
+        let body = input.body.as_str();
+        let rec = NoteRecord {
+            body: body.to_string(),
+            updated_at: t,
+            schedule: schedule::merged(&cur.schedule, &schedule_input(input)),
+            open_todos: open_items(body),
+            tags: tags_for(&rule_pairs(&mut *tx, owner).await?, body),
+            ..cur
+        };
+        tx.update_note(owner, &rec).await?;
+        let note = tx.get_note(owner, id).await?.map(to_note).ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(note)
     }
 
-    pub fn delete(&self, owner: &str, id: &str) -> Result<()> {
+    pub async fn delete(&self, owner: &str, id: &str) -> Result<()> {
         known(id)?;
-        self.records.transact(|tx| if tx.delete_note(owner, id)? { Ok(()) } else { Err(StoreError::NotFound) })
+        let mut tx = self.records.begin().await?;
+        if !tx.delete_note(owner, id).await? {
+            return Err(StoreError::NotFound);
+        }
+        tx.commit().await
     }
 
-    pub fn list(&self, owner: &str, q: &NoteQuery) -> Result<Vec<Note>> {
-        Ok(self.list_page(owner, q)?.notes)
+    pub async fn list(&self, owner: &str, q: &NoteQuery) -> Result<Vec<Note>> {
+        Ok(self.list_page(owner, q).await?.notes)
     }
 
     /// One page plus the cursor for the next. Asks the backend for one extra card to know whether more exist.
-    pub fn list_page(&self, owner: &str, q: &NoteQuery) -> Result<NotePage> {
+    pub async fn list_page(&self, owner: &str, q: &NoteQuery) -> Result<NotePage> {
         let reminders_only = q.reminders.unwrap_or(false);
         let after = match q.after.as_deref().filter(|c| !c.is_empty()) {
             None => None,
@@ -149,7 +157,7 @@ impl<'a, R: NoteRecords> NoteService<'a, R> {
             offset: if after.is_some() { 0 } else { q.offset.unwrap_or(0) as usize },
             after,
         };
-        let mut recs = self.records.transact(|tx| tx.query_notes(owner, &rq))?;
+        let mut recs = self.records.begin().await?.query_notes(owner, &rq).await?;
         let more = recs.len() > limit;
         recs.truncate(limit);
         let next = match (more, recs.last()) {
@@ -167,110 +175,122 @@ impl<'a, R: NoteRecords> NoteService<'a, R> {
         Ok(NotePage { notes, next })
     }
 
-    pub fn get(&self, owner: &str, id: &str) -> Result<Note> {
+    pub async fn get(&self, owner: &str, id: &str) -> Result<Note> {
         known(id)?;
-        self.records.transact(|tx| tx.get_note(owner, id)?.map(to_note).ok_or(StoreError::NotFound))
+        self.records.begin().await?.get_note(owner, id).await?.map(to_note).ok_or(StoreError::NotFound)
     }
 
-    pub fn tags(&self, owner: &str) -> Result<Vec<TagCount>> {
-        self.records.transact(|tx| tx.tag_counts(owner))
+    pub async fn tags(&self, owner: &str) -> Result<Vec<TagCount>> {
+        self.records.begin().await?.tag_counts(owner).await
     }
 
-    pub fn move_note(&self, owner: &str, id: &str, prev: Option<&str>, next: Option<&str>) -> Result<Note> {
+    pub async fn move_note(&self, owner: &str, id: &str, prev: Option<&str>, next: Option<&str>) -> Result<Note> {
         known(id)?;
         for neighbour in [prev, next].into_iter().flatten() {
             known(neighbour)?;
         }
-        self.records.transact(|tx| {
-            // Ownership first: someone else's card is NotFound whatever else is wrong with the request.
-            let me = tx.slot(owner, id)?.ok_or(StoreError::NotFound)?;
-            order::check_request(id, prev, next).map_err(move_error)?;
-            let neighbour = |tx: &mut dyn RecordTx, n: Option<&str>| -> Result<Option<(String, bool)>> {
-                n.map(|n| tx.slot(owner, n)?.map(|s| (s.pos, s.pinned)).ok_or(StoreError::NotFound)).transpose()
-            };
-            let above = neighbour(tx, prev)?;
-            let below = neighbour(tx, next)?;
-            order::check_neighbours(me.pinned, above.as_ref().map(|(p, g)| (p.as_str(), *g)), below.as_ref().map(|(p, g)| (p.as_str(), *g))).map_err(move_error)?;
-            let pos = order::key_between(below.as_ref().map(|x| x.0.as_str()), above.as_ref().map(|x| x.0.as_str()));
-            tx.set_position(owner, id, &pos)?;
-            tx.get_note(owner, id)?.map(to_note).ok_or(StoreError::NotFound)
-        })
+        let mut tx = self.records.begin().await?;
+        // Ownership first: someone else's card is NotFound whatever else is wrong with the request.
+        let me = tx.slot(owner, id).await?.ok_or(StoreError::NotFound)?;
+        order::check_request(id, prev, next).map_err(move_error)?;
+        let above = match prev {
+            Some(n) => Some(tx.slot(owner, n).await?.map(|s| (s.pos, s.pinned)).ok_or(StoreError::NotFound)?),
+            None => None,
+        };
+        let below = match next {
+            Some(n) => Some(tx.slot(owner, n).await?.map(|s| (s.pos, s.pinned)).ok_or(StoreError::NotFound)?),
+            None => None,
+        };
+        order::check_neighbours(me.pinned, above.as_ref().map(|(p, g)| (p.as_str(), *g)), below.as_ref().map(|(p, g)| (p.as_str(), *g))).map_err(move_error)?;
+        let pos = order::key_between(below.as_ref().map(|x| x.0.as_str()), above.as_ref().map(|x| x.0.as_str()));
+        tx.set_position(owner, id, &pos).await?;
+        let note = tx.get_note(owner, id).await?.map(to_note).ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(note)
     }
 
-    pub fn rules(&self, owner: &str) -> Result<Vec<Rule>> {
-        self.records.transact(|tx| tx.rules(owner))
+    pub async fn rules(&self, owner: &str) -> Result<Vec<Rule>> {
+        self.records.begin().await?.rules(owner).await
     }
 
-    pub fn add_rule(&self, owner: &str, pattern: &str, tag: &str) -> Result<Rule> {
+    pub async fn add_rule(&self, owner: &str, pattern: &str, tag: &str) -> Result<Rule> {
         let t = (self.now)();
-        self.records.transact(|tx| {
-            if tx.rules(owner)?.len() >= MAX_RULES {
-                return Err(StoreError::Invalid("too many rules".into()));
-            }
-            tx.insert_rule(owner, &ids::new_id(), pattern, tag, t)
-        })
+        let mut tx = self.records.begin().await?;
+        if tx.rules(owner).await?.len() >= MAX_RULES {
+            return Err(StoreError::Invalid("too many rules".into()));
+        }
+        let rule = tx.insert_rule(owner, &ids::new_id(), pattern, tag, t).await?;
+        tx.commit().await?;
+        Ok(rule)
     }
 
-    pub fn delete_rule(&self, owner: &str, id: &str) -> Result<()> {
+    pub async fn delete_rule(&self, owner: &str, id: &str) -> Result<()> {
         known(id)?;
-        self.records.transact(|tx| if tx.delete_rule(owner, id)? { Ok(()) } else { Err(StoreError::NotFound) })
+        let mut tx = self.records.begin().await?;
+        if !tx.delete_rule(owner, id).await? {
+            return Err(StoreError::NotFound);
+        }
+        tx.commit().await
     }
 
     /// Re-tags every card with the current rules. Returns how many cards changed.
-    pub fn apply_rules(&self, owner: &str) -> Result<usize> {
-        self.records.transact(|tx| {
-            let rules = rule_pairs(tx, owner)?;
-            let all = tx.query_notes(owner, &RecordQuery::default())?;
-            let mut changed = 0;
-            for n in all {
-                let mut after = tags_for(&rules, &n.body);
-                after.sort();
-                let mut before = n.tags.clone();
-                before.sort();
-                if before != after {
-                    tx.set_tags(owner, &n.id, &after)?;
-                    changed += 1;
-                }
+    pub async fn apply_rules(&self, owner: &str) -> Result<usize> {
+        let mut tx = self.records.begin().await?;
+        let rules = rule_pairs(&mut *tx, owner).await?;
+        let all = tx.query_notes(owner, &RecordQuery::default()).await?;
+        let mut changed = 0;
+        for n in all {
+            let mut after = tags_for(&rules, &n.body);
+            after.sort();
+            let mut before = n.tags.clone();
+            before.sort();
+            if before != after {
+                tx.set_tags(owner, &n.id, &after).await?;
+                changed += 1;
             }
-            Ok(changed)
-        })
+        }
+        tx.commit().await?;
+        Ok(changed)
     }
 
-    pub fn add_attachment(&self, owner: &str, note_id: &str, a: &NewAttachment) -> Result<Attachment> {
+    pub async fn add_attachment(&self, owner: &str, note_id: &str, a: &NewAttachment) -> Result<Attachment> {
         known(note_id)?;
         let t = (self.now)();
-        self.records.transact(|tx| {
-            tx.slot(owner, note_id)?.ok_or(StoreError::NotFound)?;
-            if !input::has_room_for_attachment(tx.count_attachments(owner, note_id)?) {
-                return Err(StoreError::Invalid("too many attachments on this card".into()));
-            }
-            let att = tx.insert_attachment(owner, &ids::new_id(), note_id, a, t)?;
-            tx.touch_note(owner, note_id, t)?;
-            Ok(att.public())
-        })
+        let mut tx = self.records.begin().await?;
+        tx.slot(owner, note_id).await?.ok_or(StoreError::NotFound)?;
+        if !input::has_room_for_attachment(tx.count_attachments(owner, note_id).await?) {
+            return Err(StoreError::Invalid("too many attachments on this card".into()));
+        }
+        let att = tx.insert_attachment(owner, &ids::new_id(), note_id, a, t).await?;
+        tx.touch_note(owner, note_id, t).await?;
+        tx.commit().await?;
+        Ok(att.public())
     }
 
-    pub fn attachment(&self, owner: &str, id: &str) -> Result<Attachment> {
+    pub async fn attachment(&self, owner: &str, id: &str) -> Result<Attachment> {
         known(id)?;
-        self.records.transact(|tx| tx.get_attachment(owner, id)?.map(|a| a.public()).ok_or(StoreError::NotFound))
+        self.records.begin().await?.get_attachment(owner, id).await?.map(|a| a.public()).ok_or(StoreError::NotFound)
     }
 
-    pub fn attachment_files(&self, owner: &str, id: &str) -> Result<AttachmentFiles> {
+    pub async fn attachment_files(&self, owner: &str, id: &str) -> Result<AttachmentFiles> {
         known(id)?;
-        self.records.transact(|tx| {
-            let a = tx.get_attachment(owner, id)?.ok_or(StoreError::NotFound)?;
-            Ok(AttachmentFiles { file: a.file, preview: a.preview })
-        })
+        let a = self.records.begin().await?.get_attachment(owner, id).await?.ok_or(StoreError::NotFound)?;
+        Ok(AttachmentFiles { file: a.file, preview: a.preview })
     }
 
-    pub fn set_attachment_thumb(&self, owner: &str, id: &str, preview: &BlobRef) -> Result<()> {
+    pub async fn set_attachment_thumb(&self, owner: &str, id: &str, preview: &BlobRef) -> Result<()> {
         known(id)?;
-        self.records.transact(|tx| tx.set_thumb(owner, id, preview))
+        let mut tx = self.records.begin().await?;
+        tx.set_thumb(owner, id, preview).await?;
+        tx.commit().await
     }
 
-    pub fn delete_attachment(&self, owner: &str, id: &str) -> Result<Attachment> {
+    pub async fn delete_attachment(&self, owner: &str, id: &str) -> Result<Attachment> {
         known(id)?;
-        self.records.transact(|tx| tx.delete_attachment(owner, id)?.map(|a| a.public()).ok_or(StoreError::NotFound))
+        let mut tx = self.records.begin().await?;
+        let a = tx.delete_attachment(owner, id).await?.map(|a| a.public()).ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(a)
     }
 }
 
@@ -280,61 +300,68 @@ pub trait HasRecords {
     fn records(&self) -> &Self::R;
 }
 
-/// Implements the notes, tags, rules and attachments methods of `NoteStore` by handing them to a `NoteService` over
-/// `HasRecords::records(self)`. Use it inside `impl NoteStore for X { ... }`.
-#[macro_export]
-macro_rules! note_service_methods {
-    () => {
-        fn create(&self, owner: &str, input: &$crate::store::NoteInput) -> $crate::store::Result<$crate::store::Note> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).create(owner, input)
-        }
-        fn update(&self, owner: &str, id: &str, input: &$crate::store::NoteInput) -> $crate::store::Result<$crate::store::Note> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).update(owner, id, input)
-        }
-        fn delete(&self, owner: &str, id: &str) -> $crate::store::Result<()> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).delete(owner, id)
-        }
-        fn list(&self, owner: &str, q: &$crate::store::NoteQuery) -> $crate::store::Result<Vec<$crate::store::Note>> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).list(owner, q)
-        }
-        fn list_page(&self, owner: &str, q: &$crate::store::NoteQuery) -> $crate::store::Result<$crate::store::NotePage> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).list_page(owner, q)
-        }
-        fn tags(&self, owner: &str) -> $crate::store::Result<Vec<$crate::store::TagCount>> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).tags(owner)
-        }
-        fn get(&self, owner: &str, id: &str) -> $crate::store::Result<$crate::store::Note> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).get(owner, id)
-        }
-        fn move_note(&self, owner: &str, id: &str, prev: Option<&str>, next: Option<&str>) -> $crate::store::Result<$crate::store::Note> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).move_note(owner, id, prev, next)
-        }
-        fn rules(&self, owner: &str) -> $crate::store::Result<Vec<$crate::store::Rule>> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).rules(owner)
-        }
-        fn add_rule(&self, owner: &str, pattern: &str, tag: &str) -> $crate::store::Result<$crate::store::Rule> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).add_rule(owner, pattern, tag)
-        }
-        fn delete_rule(&self, owner: &str, id: &str) -> $crate::store::Result<()> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).delete_rule(owner, id)
-        }
-        fn apply_rules(&self, owner: &str) -> $crate::store::Result<usize> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).apply_rules(owner)
-        }
-        fn add_attachment(&self, owner: &str, note_id: &str, a: &$crate::store::NewAttachment) -> $crate::store::Result<$crate::store::Attachment> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).add_attachment(owner, note_id, a)
-        }
-        fn attachment(&self, owner: &str, id: &str) -> $crate::store::Result<$crate::store::Attachment> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).attachment(owner, id)
-        }
-        fn attachment_files(&self, owner: &str, id: &str) -> $crate::store::Result<$crate::store::AttachmentFiles> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).attachment_files(owner, id)
-        }
-        fn set_attachment_thumb(&self, owner: &str, id: &str, preview: &$crate::blob::BlobRef) -> $crate::store::Result<()> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).set_attachment_thumb(owner, id, preview)
-        }
-        fn delete_attachment(&self, owner: &str, id: &str) -> $crate::store::Result<$crate::store::Attachment> {
-            $crate::service::NoteService::new($crate::service::HasRecords::records(self)).delete_attachment(owner, id)
-        }
-    };
+/// Anything that has card records and a tag model is a `NoteStore`: every method hands over to the services, which hold all
+/// the rules. A backend implements `HasRecords`, `HasTagModel` and the other record traits, and gets this for free.
+#[async_trait]
+impl<T: HasRecords + HasTagModel + Send + Sync + 'static> NoteStore for T {
+    async fn create(&self, owner: &str, input: &NoteInput) -> Result<Note> {
+        NoteService::new(self.records()).create(owner, input).await
+    }
+    async fn update(&self, owner: &str, id: &str, input: &NoteInput) -> Result<Note> {
+        NoteService::new(self.records()).update(owner, id, input).await
+    }
+    async fn delete(&self, owner: &str, id: &str) -> Result<()> {
+        NoteService::new(self.records()).delete(owner, id).await
+    }
+    async fn list(&self, owner: &str, q: &NoteQuery) -> Result<Vec<Note>> {
+        NoteService::new(self.records()).list(owner, q).await
+    }
+    async fn list_page(&self, owner: &str, q: &NoteQuery) -> Result<NotePage> {
+        NoteService::new(self.records()).list_page(owner, q).await
+    }
+    async fn tags(&self, owner: &str) -> Result<Vec<TagCount>> {
+        NoteService::new(self.records()).tags(owner).await
+    }
+    async fn get(&self, owner: &str, id: &str) -> Result<Note> {
+        NoteService::new(self.records()).get(owner, id).await
+    }
+    async fn move_note(&self, owner: &str, id: &str, prev: Option<&str>, next: Option<&str>) -> Result<Note> {
+        NoteService::new(self.records()).move_note(owner, id, prev, next).await
+    }
+    async fn rules(&self, owner: &str) -> Result<Vec<Rule>> {
+        NoteService::new(self.records()).rules(owner).await
+    }
+    async fn add_rule(&self, owner: &str, pattern: &str, tag: &str) -> Result<Rule> {
+        NoteService::new(self.records()).add_rule(owner, pattern, tag).await
+    }
+    async fn delete_rule(&self, owner: &str, id: &str) -> Result<()> {
+        NoteService::new(self.records()).delete_rule(owner, id).await
+    }
+    async fn apply_rules(&self, owner: &str) -> Result<usize> {
+        NoteService::new(self.records()).apply_rules(owner).await
+    }
+    async fn add_attachment(&self, owner: &str, note_id: &str, a: &NewAttachment) -> Result<Attachment> {
+        NoteService::new(self.records()).add_attachment(owner, note_id, a).await
+    }
+    async fn attachment(&self, owner: &str, id: &str) -> Result<Attachment> {
+        NoteService::new(self.records()).attachment(owner, id).await
+    }
+    async fn attachment_files(&self, owner: &str, id: &str) -> Result<AttachmentFiles> {
+        NoteService::new(self.records()).attachment_files(owner, id).await
+    }
+    async fn set_attachment_thumb(&self, owner: &str, id: &str, preview: &BlobRef) -> Result<()> {
+        NoteService::new(self.records()).set_attachment_thumb(owner, id, preview).await
+    }
+    async fn delete_attachment(&self, owner: &str, id: &str) -> Result<Attachment> {
+        NoteService::new(self.records()).delete_attachment(owner, id).await
+    }
+    async fn suggest_tags(&self, owner: &str, text: &str) -> Result<SuggestionSet> {
+        self.tag_model().suggest(owner, text).await
+    }
+    async fn record_suggestion_feedback(&self, owner: &str, tag: &str, accepted: bool, confidence: f64) -> Result<()> {
+        self.tag_model().record_feedback(owner, tag, accepted, confidence).await
+    }
+    async fn feedback_events(&self, owner: &str) -> Result<Vec<FeedbackEvent>> {
+        self.tag_model().feedback_events(owner).await
+    }
 }

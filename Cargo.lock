@@ -304,6 +304,7 @@ dependencies = [
 name = "chuck-control"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-core",
  "chuck-data",
 ]
@@ -324,7 +325,9 @@ dependencies = [
 name = "chuck-data"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chuck-core",
+ "futures-executor",
  "serde",
  "serde_json",
  "sha2",
