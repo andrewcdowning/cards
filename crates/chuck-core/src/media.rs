@@ -33,8 +33,8 @@ pub enum MediaError {
 impl std::fmt::Display for MediaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MediaError::Unsupported => write!(f, "unsupported file type: Chuck accepts JPEG, PNG, GIF and WebP images and WebM, Ogg, M4A, MP3 and WAV audio"),
-            MediaError::Malformed(why) => write!(f, "the file is damaged or not a valid image ({why})"),
+            MediaError::Unsupported => write!(f, "unsupported file type: Chuck accepts JPEG, PNG, GIF and WebP images, WebM, Ogg, M4A, MP3 and WAV audio, PDF documents, and text files such as .txt, .md, .csv and source code"),
+            MediaError::Malformed(why) => write!(f, "the file is damaged or not what its type says ({why})"),
             MediaError::TooLarge => write!(f, "the file is too large"),
         }
     }
@@ -246,6 +246,78 @@ pub struct Upload {
     pub height: Option<u32>,
     /// The file with metadata removed where the format allows it.
     pub bytes: Vec<u8>,
+}
+
+/// Largest text file. Text is shown on the card, so it stays small.
+pub const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+/// Largest PDF (the upload limit).
+pub const MAX_PDF_BYTES: usize = MAX_UPLOAD_BYTES;
+
+/// File names that may be stored as text. The type of everything else comes from the bytes; text has no signature, so it is
+/// accepted only when the name says it is text *and* the bytes are valid UTF-8 with no NUL bytes. Markup a browser would
+/// render (HTML, SVG, XML) is deliberately not on this list. Text is always served as `text/plain`, whatever it is called.
+const TEXT_EXTENSIONS: &[(&str, &str)] = &[
+    ("txt", "text/plain"), ("text", "text/plain"), ("log", "text/plain"), ("md", "text/markdown"), ("markdown", "text/markdown"),
+    ("csv", "text/csv"), ("tsv", "text/tab-separated-values"), ("json", "application/json"), ("yaml", "text/yaml"), ("yml", "text/yaml"),
+    ("toml", "text/plain"), ("ini", "text/plain"), ("conf", "text/plain"), ("env", "text/plain"), ("sql", "text/plain"), ("sh", "text/plain"),
+    ("rs", "text/plain"), ("py", "text/plain"), ("js", "text/plain"), ("ts", "text/plain"), ("go", "text/plain"), ("java", "text/plain"),
+    ("kt", "text/plain"), ("swift", "text/plain"), ("c", "text/plain"), ("h", "text/plain"), ("cpp", "text/plain"), ("hpp", "text/plain"),
+    ("cs", "text/plain"), ("rb", "text/plain"), ("php", "text/plain"), ("css", "text/plain"),
+];
+
+/// The type a text file is shown as, from its name. None if the name is not a text file's.
+pub fn text_type(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    TEXT_EXTENSIONS.iter().find(|(e, _)| *e == ext).map(|(_, m)| *m)
+}
+
+/// Whether a stored type is one of the text types above (served as plain text).
+pub fn is_text(mime: &str) -> bool {
+    TEXT_EXTENSIONS.iter().any(|(_, m)| *m == mime)
+}
+
+/// A PDF: the bytes start with the PDF header and end with an end-of-file marker. Stored as uploaded (its metadata is not
+/// removed: that would mean rewriting the document).
+pub fn check_pdf(b: &[u8]) -> R<()> {
+    if b.len() > MAX_PDF_BYTES {
+        return Err(MediaError::TooLarge);
+    }
+    if !b.starts_with(b"%PDF-") {
+        return Err(MediaError::Unsupported);
+    }
+    let tail = &b[b.len().saturating_sub(2048)..];
+    if !tail.windows(5).any(|w| w == b"%%EOF") {
+        return Err(MediaError::Malformed("no end of file marker; the PDF is incomplete"));
+    }
+    Ok(())
+}
+
+/// Text, as described on `TEXT_EXTENSIONS`. A UTF-8 byte order mark is removed.
+pub fn check_text(b: &[u8], name: &str) -> R<&'static str> {
+    let mime = text_type(name).ok_or(MediaError::Unsupported)?;
+    if b.len() > MAX_TEXT_BYTES {
+        return Err(MediaError::TooLarge);
+    }
+    if b.contains(&0) || std::str::from_utf8(b).is_err() {
+        return Err(MediaError::Unsupported);
+    }
+    Ok(mime)
+}
+
+/// Anything that may be attached: images and audio as `check_upload` says, then PDFs, then text files (which need their
+/// name, since text has no signature).
+pub fn check_attachment(b: &[u8], name: Option<&str>) -> R<Upload> {
+    match check_upload(b) {
+        Err(MediaError::Unsupported) => {}
+        other => return other,
+    }
+    if b.starts_with(b"%PDF-") {
+        check_pdf(b)?;
+        return Ok(Upload { mime: "application/pdf", audio: false, width: None, height: None, bytes: b.to_vec() });
+    }
+    let mime = check_text(b, name.unwrap_or(""))?;
+    let body = b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(b);
+    Ok(Upload { mime, audio: false, width: None, height: None, bytes: body.to_vec() })
 }
 
 /// Images are checked and cleaned by `check_image`; audio by `check_audio`.
@@ -564,6 +636,43 @@ mod tests {
 
         // images still go through the image checks
         assert_eq!(check_upload(&jpeg_with_metadata()).unwrap().width, Some(640));
+    }
+
+    fn tiny_pdf(pages: usize) -> Vec<u8> {
+        let mut b = b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 1 >> endobj\n".to_vec();
+        for i in 0..pages {
+            b.extend_from_slice(format!("{} 0 obj << /Type /Page /Parent 2 0 R >> endobj\n", i + 3).as_bytes());
+        }
+        b.extend_from_slice(b"trailer << /Root 1 0 R >>\n%%EOF\n");
+        b
+    }
+
+    #[test]
+    fn documents_and_text_files() {
+        let u = check_attachment(&tiny_pdf(3), Some("report.pdf")).unwrap();
+        assert_eq!((u.mime, u.audio, u.width), ("application/pdf", false, None));
+        assert_eq!(check_attachment(&tiny_pdf(1), None).unwrap().mime, "application/pdf", "a PDF needs no name");
+        assert_eq!(check_attachment(b"%PDF-1.7", Some("a.pdf")).unwrap_err(), MediaError::Malformed("no end of file marker; the PDF is incomplete"));
+
+        assert_eq!(check_attachment(b"# Title\n\nhello", Some("notes.MD")).unwrap().mime, "text/markdown");
+        assert_eq!(check_attachment(b"a,b\n1,2\n", Some("t.csv")).unwrap().mime, "text/csv");
+        assert_eq!(check_attachment(b"fn main() {}", Some("main.rs")).unwrap().mime, "text/plain");
+        let bom = check_attachment(b"\xEF\xBB\xBFhello", Some("a.txt")).unwrap();
+        assert_eq!(bom.bytes, b"hello", "the byte order mark is dropped");
+
+        // text needs both a text name and text bytes
+        assert_eq!(check_attachment(b"just words", Some("photo.jpg")).unwrap_err(), MediaError::Unsupported);
+        assert_eq!(check_attachment(b"just words", None).unwrap_err(), MediaError::Unsupported);
+        assert_eq!(check_attachment(b"a\0b", Some("a.txt")).unwrap_err(), MediaError::Unsupported, "binary with a text name");
+        assert_eq!(check_attachment(b"caf\xE9 au lait", Some("a.txt")).unwrap_err(), MediaError::Unsupported, "not UTF-8");
+        // markup a browser would render is not stored, whatever the name
+        for name in ["page.html", "page.htm", "image.svg", "data.xml", "x.xhtml"] {
+            assert_eq!(check_attachment(b"<svg onload=alert(1)>", Some(name)).unwrap_err(), MediaError::Unsupported, "{name}");
+        }
+        assert_eq!(check_attachment(&vec![b'a'; MAX_TEXT_BYTES + 1], Some("big.txt")).unwrap_err(), MediaError::TooLarge);
+        // images and audio are unchanged
+        assert_eq!(check_attachment(&jpeg_with_metadata(), Some("x.txt")).unwrap().mime, "image/jpeg", "bytes beat the name");
+        assert!(is_text("text/csv") && is_text("application/json") && !is_text("application/pdf") && !is_text("image/png"));
     }
 
     #[test]

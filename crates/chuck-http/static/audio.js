@@ -1,6 +1,7 @@
 // Audio: the player and the recorder.
 // A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
 import { $, S, el } from "./helpers.js";
+import { docEl, isDoc } from "./files.js";
 import { MEDIA_ACCEPT, addPending, fmtDur, hasFiles, lightbox, looksLikeMedia, mediaUrl } from "./media.js";
 import { say } from "./moving.js";
 
@@ -144,11 +145,12 @@ export function recorderEl({ onAttach, onClose, autostart }) {
 // capped); two sit side by side; three or more form a grid, with "+N" when there are more than four.
 export function mediaEl(n, compact) {
   const pics = imageEl(n, compact);
+  const docs = n.attachments.filter(isDoc).map(a => docEl(a, compact));
   const clips = n.attachments.filter(a => a.mime.startsWith("audio/")).map(a => el("div", { className: "audio" },
     ...(a.name && !/^Voice note /.test(a.name) ? [el("div", { className: "aname", textContent: a.name, title: a.name })] : []),
     audioPlayer(mediaUrl(a, false), a.duration_ms)));
-  if (!pics && !clips.length) return null;
-  return el("div", { className: "media-all" }, ...(pics ? [pics] : []), ...clips);
+  if (!pics && !clips.length && !docs.length) return null;
+  return el("div", { className: "media-all" }, ...(pics ? [pics] : []), ...clips, ...docs);
 }
 
 function imageEl(n, compact) {

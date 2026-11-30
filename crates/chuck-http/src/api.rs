@@ -535,7 +535,14 @@ async fn get_media(State(s): State<AppState>, Authed(p): Authed, h: HeaderMap, P
         return Ok(r);
     }
     // The preview may be a different format from the original; detect it from its bytes.
-    let mime = if is_thumb { media::sniff(&bytes).unwrap_or("application/octet-stream").to_string() } else { a.mime.clone() };
+    // Text of every kind (Markdown, CSV, source code, JSON) is served as plain text, so a browser never interprets it.
+    let mime = if is_thumb {
+        media::sniff(&bytes).unwrap_or("application/octet-stream").to_string()
+    } else if media::is_text(&a.mime) {
+        "text/plain; charset=utf-8".to_string()
+    } else {
+        a.mime.clone()
+    };
     // Byte ranges: Safari will not play audio without them, and every browser needs them to seek. A range only
     // applies to the version the client already has (If-Range); otherwise the whole file is sent.
     let total = bytes.len();

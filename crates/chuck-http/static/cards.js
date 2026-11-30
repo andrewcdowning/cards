@@ -1,6 +1,7 @@
 // Cards: the renderer for every kind of card, and the Markdown renderer.
 // A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
 import { $, ITEM, S, api, el, fmtDue, fmtWhen, isList, listStats, nextOccurrence, paint, put, whenFields } from "./helpers.js";
+import { docIcon, isDoc } from "./files.js";
 import { addToCard, fmtDur, hasFiles, mediaUrl, uploadImage } from "./media.js";
 import { mediaEl, recorderEl } from "./audio.js";
 import { dueFields } from "./composer.js";
@@ -68,7 +69,7 @@ const MD_UL = /^\s*[-*+]\s+/;
 const MD_OL = /^\s*\d+[.)]\s+/;
 const MD_BLOCK = line => /^```/.test(line) || /^#{1,6}\s/.test(line) || /^>/.test(line) || MD_HR.test(line) || MD_UL.test(line) || MD_OL.test(line);
 
-function renderMarkdown(text) {
+export function renderMarkdown(text) {
   const frag = document.createDocumentFragment();
   const lines = text.split("\n");
   let i = 0, m;
@@ -252,11 +253,13 @@ function edit(card, n, compact) {
     refresh();
   } });
   const mediaEdit = n.attachments.length ? el("div", { className: "media-edit" }, ...n.attachments.map(a => {
-    const isAudio = a.mime.startsWith("audio/");
-    const tile = el("span", { className: "tile" + (isAudio ? " audio" : ""), title: a.name || "" },
-      isAudio ? "♪ " + fmtDur(a.duration_ms) : el("img", { src: mediaUrl(a, true), alt: a.name || "image" }));
+    const isAudio = a.mime.startsWith("audio/"), doc = isDoc(a);
+    const tile = el("span", { className: "tile" + (isAudio ? " audio" : "") + (doc ? " doc" : ""), title: a.name || "" },
+      isAudio ? "♪ " + fmtDur(a.duration_ms)
+        : doc ? el("span", { className: "doc-tile", textContent: docIcon(a) + " " + (a.name || "file") })
+        : el("img", { src: mediaUrl(a, true), alt: a.name || "image" }));
     tile.append(el("button", { className: "x", type: "button", textContent: "×", title: "Remove from card", onclick: async () => {
-      if (!confirm(isAudio ? "Remove this recording from the card?" : "Remove this image from the card?")) return;
+      if (!confirm(isAudio ? "Remove this recording from the card?" : doc ? "Remove this file from the card?" : "Remove this image from the card?")) return;
       try { await api("/api/media/" + a.id, { method: "DELETE" }); tile.remove(); } catch (e) { msg.textContent = e.message; }
     } }));
     return tile;

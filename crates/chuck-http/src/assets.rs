@@ -29,6 +29,7 @@ pub const ASSETS: &[Asset] = &[
     Asset { name: "helpers.js", content_type: JS, body: include_str!("../static/helpers.js") },
     Asset { name: "media.js", content_type: JS, body: include_str!("../static/media.js") },
     Asset { name: "audio.js", content_type: JS, body: include_str!("../static/audio.js") },
+    Asset { name: "files.js", content_type: JS, body: include_str!("../static/files.js") },
     Asset { name: "composer.js", content_type: JS, body: include_str!("../static/composer.js") },
     Asset { name: "cards.js", content_type: JS, body: include_str!("../static/cards.js") },
     Asset { name: "suggestions.js", content_type: JS, body: include_str!("../static/suggestions.js") },

@@ -66,7 +66,7 @@ impl<'a> MediaService<'a> {
     pub async fn add(&self, owner: &str, note_id: &str, raw: &[u8], name: Option<String>, duration_ms: Option<i64>) -> Result<Attachment, MediaFailure> {
         // Fail early, before any work, if the card is not this user's.
         self.store.get(owner, note_id).await?;
-        let c = media::check_upload(raw)?;
+        let c = media::check_attachment(raw, name.as_deref())?;
         let duration_ms = match duration_ms {
             Some(_) if !c.audio => None, // ignored for images
             Some(d) if !(0..=MAX_DURATION_MS).contains(&d) => return Err(MediaFailure::InvalidDuration),
