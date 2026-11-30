@@ -4,6 +4,7 @@ use chuck_core::domain::schedule::Schedule;
 use chuck_data::blob::BlobRef;
 use chuck_data::cursor::After;
 use async_trait::async_trait;
+use chuck_data::links::{LinkPreview, LinkRecords};
 use chuck_data::notify::{DueReminder, NotifyRecords, Target};
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::store::*;
@@ -135,6 +136,7 @@ pub const MIGRATIONS: &[(&str, MigrationStep)] = &[
     ("card positions become sortable text, so moving a card never renumbers the others", migrate_text_positions),
     ("cards, files and rules get text ids that do not depend on the database", migrate_text_ids),
     ("notification targets, server settings, and an index of pending reminders", migrate_notifications),
+    ("previews of linked web pages", migrate_link_previews),
 ];
 
 /// Brings the database up to date. Refuses a database from a newer program instead of guessing.
@@ -152,6 +154,18 @@ pub fn run_migrations(conn: &mut Connection, steps: &[(&str, MigrationStep)]) ->
         tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1)).db()?;
         tx.commit().db()?;
     }
+    Ok(())
+}
+
+/// Step 5. What linked web pages looked like when they were first shown on a card (title, description, picture).
+fn migrate_link_previews(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE link_previews(
+            owner TEXT NOT NULL, id TEXT NOT NULL, url TEXT NOT NULL, title TEXT, description TEXT, site TEXT,
+            image_key TEXT, image_w INTEGER, image_h INTEGER, ok INTEGER NOT NULL, fetched_at INTEGER NOT NULL,
+            PRIMARY KEY(owner, id));
+         CREATE INDEX link_previews_image ON link_previews(image_key) WHERE image_key IS NOT NULL;",
+    ).db()?;
     Ok(())
 }
 
@@ -1007,6 +1021,55 @@ impl NotifyRecords for SqliteStore {
     }
 }
 
+fn link_row(r: &rusqlite::Row) -> rusqlite::Result<LinkPreview> {
+    Ok(LinkPreview {
+        id: r.get(0)?,
+        url: r.get(1)?,
+        title: r.get(2)?,
+        description: r.get(3)?,
+        site: r.get(4)?,
+        image: r.get::<_, Option<String>>(5)?.map(BlobRef::from_stored),
+        image_width: r.get(6)?,
+        image_height: r.get(7)?,
+        ok: r.get::<_, i64>(8)? != 0,
+        fetched_at: r.get(9)?,
+    })
+}
+
+#[async_trait]
+impl LinkRecords for SqliteStore {
+    async fn get_link(&self, owner: &str, id: &str) -> Result<Option<LinkPreview>> {
+        let (owner, id) = (owner.to_string(), id.to_string());
+        self.db
+            .run(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT id, url, title, description, site, image_key, image_w, image_h, ok, fetched_at FROM link_previews WHERE owner=?1 AND id=?2",
+                        params![owner, id],
+                        link_row,
+                    )
+                    .optional()
+                    .db()?)
+            })
+            .await
+    }
+
+    async fn put_link(&self, owner: &str, p: &LinkPreview) -> Result<()> {
+        let (owner, p) = (owner.to_string(), p.clone());
+        self.db
+            .run(move |conn| {
+                conn.execute(
+                    "INSERT OR REPLACE INTO link_previews(owner, id, url, title, description, site, image_key, image_w, image_h, ok, fetched_at)
+                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![owner, p.id, p.url, p.title, p.description, p.site, p.image.as_ref().map(|i| i.key().to_string()), p.image_width, p.image_height, p.ok as i64, p.fetched_at],
+                )
+                .db()?;
+                Ok(())
+            })
+            .await
+    }
+}
+
 #[async_trait]
 impl TagSource for SqliteStore {
     async fn training_version(&self, owner: &str) -> Result<u64> {
@@ -1164,7 +1227,7 @@ impl OwnerRecords for SqliteStore {
         let owner = owner.to_string();
         self.db.run(move |conn| {
             let owner: &str = &owner;
-            let mut st = conn.prepare("SELECT blob_key, thumb_key FROM attachments WHERE owner=?1").db()?;
+            let mut st = conn.prepare("SELECT blob_key, thumb_key FROM attachments WHERE owner=?1 UNION ALL SELECT image_key, NULL FROM link_previews WHERE owner=?1 AND image_key IS NOT NULL").db()?;
             let rows: Vec<(String, Option<String>)> = st.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?))).db()?.collect::<std::result::Result<_, _>>().db()?;
             let mut keys: Vec<String> = rows.into_iter().flat_map(|(a, b)| std::iter::once(a).chain(b)).collect();
             keys.sort();
@@ -1175,7 +1238,7 @@ impl OwnerRecords for SqliteStore {
 
     async fn all_blob_keys(&self) -> Result<Vec<String>> {
         self.db.run(move |conn| {
-            let mut st = conn.prepare("SELECT blob_key FROM attachments UNION SELECT thumb_key FROM attachments WHERE thumb_key IS NOT NULL").db()?;
+            let mut st = conn.prepare("SELECT blob_key FROM attachments UNION SELECT thumb_key FROM attachments WHERE thumb_key IS NOT NULL UNION SELECT image_key FROM link_previews WHERE image_key IS NOT NULL").db()?;
             let rows = st.query_map([], |r| r.get(0)).db()?.collect::<std::result::Result<_, _>>().db()?;
             Ok(rows)
         }).await
@@ -1192,6 +1255,7 @@ impl OwnerRecords for SqliteStore {
                 tx.execute("DELETE FROM tag_rules WHERE owner=?1", [&o]).db()?;
                 tx.execute("DELETE FROM suggestion_events WHERE owner=?1", [&o]).db()?;
                 tx.execute("DELETE FROM notify_targets WHERE owner=?1", [&o]).db()?;
+                tx.execute("DELETE FROM link_previews WHERE owner=?1", [&o]).db()?;
                 tx.commit().db()
             })
             .await?;

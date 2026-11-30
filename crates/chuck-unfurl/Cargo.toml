@@ -1,0 +1,13 @@
+[package]
+name = "chuck-unfurl"
+version = "0.1.0"
+edition = "2021"
+description = "Link previews: fetches a page title, description and picture, from public addresses only."
+publish = false
+
+[dependencies]
+chuck-core = { path = "../chuck-core" }
+chuck-data = { path = "../chuck-data" }
+async-trait = { workspace = true }
+ureq = { workspace = true }
+url = "2"

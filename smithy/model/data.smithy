@@ -24,6 +24,8 @@ service ChuckData {
         AddRule
         DeleteRule
         ApplyRules
+        GetLinkPreview
+        GetLinkImage
         GetPushKey
         PutPushSubscription
         DeletePushSubscription
@@ -457,6 +459,63 @@ operation ApplyRules {
         changed: Integer
     }
     errors: [Unauthorized, Conflict, InternalError]
+}
+
+/// A preview of a web page linked from one of the caller's cards: title, description, site name and picture, as the page
+/// describes itself (Open Graph tags, or its title). The first request fetches the page, which can take a few seconds; later
+/// ones answer from what was kept. `ok` is false when the page had nothing to show or could not be reached (it is tried again
+/// after a day). 404 when this server does not make link previews.
+@readonly
+@http(method: "GET", uri: "/api/links/preview")
+operation GetLinkPreview {
+    input := {
+        /// An http or https address.
+        @httpQuery("url")
+        @required
+        url: String
+    }
+    output := {
+        @required
+        url: String
+
+        @required
+        ok: Boolean
+
+        title: String
+        description: String
+        site: String
+
+        /// Where to load the picture from (`GetLinkImage`), when there is one.
+        image: String
+
+        image_width: Integer
+        image_height: Integer
+    }
+    errors: [BadRequest, NotFound, Unauthorized, InternalError]
+}
+
+/// The picture of a link preview. Served by this server, so the page never loads anything from the linked site.
+@readonly
+@http(method: "GET", uri: "/api/links/{id}/image")
+operation GetLinkImage {
+    input := {
+        @httpLabel
+        @required
+        id: String
+
+        /// The version from the preview's `image` address. Only the current version may be cached for long.
+        @httpQuery("v")
+        v: String
+    }
+    output := {
+        @httpPayload
+        @required
+        body: FileBytes
+
+        @httpHeader("Content-Type")
+        contentType: String
+    }
+    errors: [NotFound, Unauthorized, InternalError]
 }
 
 /// The server's public key for browser push: pass it to `pushManager.subscribe` as `applicationServerKey`. 404 when this

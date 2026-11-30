@@ -344,3 +344,41 @@ test("a document can be attached from the composer", async () => {
     fs.rmSync(file, { force: true });
   }
 });
+
+test("a link on a card gets a preview with the site, title, description and picture", async () => {
+  const http = await import("node:http");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
+  const site = http.createServer((req, res) => {
+    if (req.url === "/post") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end('<html><head><meta property="og:site_name" content="Fake Times"><meta property="og:title" content="Ten things about <Rust>">' +
+        '<meta property="og:description" content="A long read"><meta property="og:image" content="/pic.png"></head></html>');
+    } else if (req.url === "/pic.png") {
+      res.writeHead(200, { "content-type": "image/png" });
+      res.end(png);
+    } else { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => site.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${site.address().port}/post`;
+  try {
+    await addNote(`worth reading ${url}`);
+    await open();
+    await page.waitForSelector("#out .unfurl:not(.loading)", { timeout: 15000 });
+    assert.equal(await page.$eval("#out .unfurl-site", e => e.textContent), "Fake Times");
+    assert.equal(await page.$eval("#out .unfurl-title", e => e.textContent), "Ten things about <Rust>", "markup in the title is text");
+    assert.equal(await page.$eval("#out .unfurl-title", e => e.href), url);
+    assert.equal(await page.$eval("#out .unfurl-desc", e => e.textContent), "A long read");
+    const src = await page.$eval("#out .unfurl-img img", e => e.getAttribute("src"));
+    assert.match(src, /^\/api\/links\/[0-9a-f]{32}\/image\?v=/, "the picture comes from this server, not the linked site");
+    await page.waitForFunction(() => document.querySelector("#out .unfurl-img img").complete && document.querySelector("#out .unfurl-img img").naturalWidth === 1);
+  } finally {
+    site.close();
+  }
+});
+
+test("a link to a page with nothing to show stays a plain link", async () => {
+  await addNote("see http://127.0.0.1:9/nothing-listens-here");
+  await open();
+  await page.waitForFunction(() => document.querySelector("#out .unfurls") && !document.querySelector("#out .unfurl"), { timeout: 15000 });
+  assert.ok(await page.$("#out .body a[href^='http://127.0.0.1:9/']"));
+});

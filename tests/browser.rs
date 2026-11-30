@@ -55,6 +55,8 @@ fn page_click_through() {
             .env("CHUCK_MEDIA_DIR", dir.join("media"))
             .env("CHUCK_ADDR", &addr)
             .env("CHUCK_SWEEP_MINUTES", "0")
+            // the link preview test fetches from a fake site on this machine
+            .env("CHUCK_LINK_PREVIEWS_ALLOW_LOCAL", "1")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
