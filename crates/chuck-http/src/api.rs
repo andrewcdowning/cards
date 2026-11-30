@@ -191,7 +191,7 @@ pub fn router(state: AppState) -> Router {
 /// paths are 404. Authentication and account checks apply the same way whichever planes are served.
 pub fn router_for(state: AppState, planes: &[Plane]) -> Router {
     let mut r = Router::new()
-        .route("/", get(|| async { Html(crate::assets::INDEX) }))
+        .route("/", get(|| async { ([(header::CONTENT_SECURITY_POLICY, crate::assets::page_csp())], Html(crate::assets::INDEX)) }))
         .route("/assets/:name", get(asset))
         .route("/sw.js", get(service_worker))
         .route("/healthz", get(|| async { "ok" }));

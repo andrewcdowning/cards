@@ -239,3 +239,12 @@
 .unfurl-img img { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 6px; background: var(--field); }
 .unfurl.wide .unfurl-img img { width: auto; max-width: 100%; height: auto; max-height: 240px; border-radius: 8px; }
 .note.compact .unfurl.wide .unfurl-img img { max-height: 160px; }
+
+/* HTML in notes (html.js) */
+.md-html { white-space: normal; margin: 0 0 6px; overflow-x: auto; }
+.note .body table, .doc-md table { border-collapse: collapse; margin: 6px 0; font-size: 13px; }
+.note .body th, .note .body td, .doc-md th, .doc-md td { border: 1px solid var(--edge); padding: 4px 8px; text-align: left; vertical-align: top; }
+.note .body th, .doc-md th { font-weight: 700; }
+.note .body mark { background: var(--amber); color: #111; padding: 0 2px; }
+.note .body details > summary { cursor: pointer; font-weight: 600; }
+.note .body kbd { font: 12px var(--mono); border: 1px solid var(--edge); border-radius: 4px; padding: 0 4px; }
