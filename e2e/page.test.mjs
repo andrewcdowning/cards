@@ -284,3 +284,63 @@ test("the page registers its service worker and offers to turn alerts on", async
   assert.match(r.headers.get("content-type"), /javascript/);
   assert.match(await r.text(), /showNotification/);
 });
+
+/** Uploads a file through the API onto a new card, as the page's own upload does. */
+async function cardWithFile(body, name, bytes) {
+  const card = await api("/api/notes?media=true", { method: "POST", body: JSON.stringify({ body }) });
+  const r = await fetch(`${URL_}/api/notes/${card.id}/attachments?name=${encodeURIComponent(name)}`, { method: "POST", body: bytes });
+  assert.equal(r.status, 201, await r.text());
+  return card;
+}
+
+const SMALL_PDF = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n" +
+  "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n" +
+  "4 0 obj << /Length 40 >> stream\nBT /F1 24 Tf 40 100 Td (Hello PDF) Tj ET\nendstream endobj\n" +
+  "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n";
+
+test("a PDF on a card is shown in the browser's viewer, with Open and Download", async () => {
+  await cardWithFile("the report", "report.pdf", SMALL_PDF);
+  await open();
+  await page.waitForSelector("#out .doc iframe.doc-pdf");
+  assert.equal(await page.$eval("#out .doc-name", e => e.textContent), "report.pdf");
+  const src = await page.$eval("#out .doc iframe", e => e.src);
+  const r = await fetch(src);
+  assert.equal(r.headers.get("content-type"), "application/pdf");
+  assert.deepEqual(await page.$$eval("#out .doc-act", as => as.map(a => a.textContent)), ["Open", "Download"]);
+  assert.equal(await page.$eval("#out .doc-act[download]", a => a.getAttribute("download")), "report.pdf");
+});
+
+test("text files are previewed: Markdown rendered safely, CSV as a table, code as text", async () => {
+  await cardWithFile("md", "plan.md", "# Plan\n\n- **first** step\n- <img src=x onerror=alert(1)>\n");
+  await cardWithFile("csv", "list.csv", 'item,qty\nmilk,2\n"eggs, large",12\n');
+  const code = Array.from({ length: 40 }, (_, i) => `let x${i} = ${i};`).join("\n");
+  await cardWithFile("code", "main.rs", code);
+  await open();
+  await page.waitForFunction(() => document.querySelectorAll("#out .doc-body").length === 3 && ![...document.querySelectorAll("#out .doc-body")].some(b => b.textContent === "Loading…"));
+  // Markdown: the bold is rendered; the HTML in it is text, not an element
+  assert.ok(await page.$("#out .doc-md strong"));
+  assert.equal(await page.$("#out .doc-md img"), null, "no image element was made from the file's HTML");
+  assert.match(await page.$eval("#out .doc-md", e => e.textContent), /<img src=x onerror=alert\(1\)>/);
+  // CSV: a table, with the quoted comma kept in one cell
+  assert.deepEqual(await page.$$eval("#out .doc-table th", t => t.map(x => x.textContent)), ["item", "qty"]);
+  assert.deepEqual(await page.$$eval("#out .doc-table tbody tr:last-child td", t => t.map(x => x.textContent)), ["eggs, large", "12"]);
+  // code: the first lines, and a button for the rest
+  assert.equal((await page.$eval("#out .doc-pre", e => e.textContent)).split("\n").length, 14);
+  await clickText("#out .doc .linkbtn", "Show all 40 lines");
+  await page.waitForFunction(() => document.querySelector("#out .doc-pre").textContent.split("\n").length === 40);
+});
+
+test("a document can be attached from the composer", async () => {
+  const file = `${process.env.TMPDIR || "/tmp"}/chuck-e2e-${process.pid}.csv`;
+  fs.writeFileSync(file, "a,b\n1,2\n");
+  try {
+    await open();
+    await (await page.$("input[type=file]")).uploadFile(file);
+    await page.waitForFunction(() => document.querySelector("#tray .doc-tile")?.textContent.includes(".csv"));
+    await page.type("#composer textarea", "numbers");
+    await page.click("#composer .btn.primary");
+    await page.waitForSelector("#out .doc-table", { timeout: 15000 });
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+});

@@ -47,6 +47,19 @@ impl App {
         (parts.status, parts.headers, b.collect().await.unwrap().to_bytes().to_vec())
     }
 
+    async fn call_with(&self, method: &str, uri: &str, user: Option<&str>, headers: &[(&str, &str)]) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(u) = user {
+            req = req.header("x-user", u);
+        }
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let resp = self.router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        let (parts, b) = resp.into_parts();
+        (parts.status, parts.headers, b.collect().await.unwrap().to_bytes().to_vec())
+    }
+
     async fn new_card(&self, user: &str, text: &str, media: bool) -> (StatusCode, serde_json::Value) {
         let uri = if media { "/api/notes?media=true" } else { "/api/notes" };
         let (s, _, b) = self.call("POST", uri, Some(user), serde_json::json!({ "body": text }).to_string().into_bytes(), true).await;
@@ -143,12 +156,55 @@ async fn upload_strips_metadata_and_serves_safely(backend: &str) {
     assert_eq!(h["content-type"], "image/jpeg");
 }
 
+fn small_pdf() -> Vec<u8> {
+    b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n".to_vec()
+}
+
+/// PDFs and text files attach to cards. Text of every kind is served as plain text, PDFs as PDFs, both under the same
+/// "run nothing" policy as pictures, and only to their owner.
+async fn documents_and_text_files_are_served_safely(backend: &str) {
+    let a = app("docs", backend);
+    let id = a.new_card("alice", "reading", false).await.1["id"].as_str().unwrap().to_string();
+    let (s, pdf) = a.attach("alice", &id, small_pdf(), "report.pdf").await;
+    assert_eq!(s, StatusCode::CREATED, "{pdf}");
+    assert_eq!((pdf["mime"].as_str(), pdf["name"].as_str(), pdf["has_thumb"].as_bool()), (Some("application/pdf"), Some("report.pdf"), Some(false)));
+    let (s, md) = a.attach("alice", &id, b"# Plan\n\n- one\n- <b>two</b>\n".to_vec(), "plan.md").await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(md["mime"], "text/markdown");
+    let (s, csv) = a.attach("alice", &id, b"name,qty\nmilk,2\n".to_vec(), "list.csv").await;
+    assert_eq!((s, csv["mime"].as_str()), (StatusCode::CREATED, Some("text/csv")));
+
+    let (s, h, body) = a.call("GET", &format!("/api/media/{}", pdf["id"].as_str().unwrap()), Some("alice"), vec![], false).await;
+    assert_eq!((s, h["content-type"].to_str().unwrap()), (StatusCode::OK, "application/pdf"));
+    assert!(body.starts_with(b"%PDF-"));
+    assert!(h["content-security-policy"].to_str().unwrap().contains("sandbox"));
+    for att in [&md, &csv] {
+        let (s, h, body) = a.call("GET", &format!("/api/media/{}", att["id"].as_str().unwrap()), Some("alice"), vec![], false).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h["content-type"], "text/plain; charset=utf-8", "Markdown and CSV are never interpreted by the browser");
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        assert!(h["content-security-policy"].to_str().unwrap().contains("sandbox"));
+        assert!(!body.is_empty());
+    }
+    // a range of a text file, which the card uses to show the first lines of a long file
+    let (s, _, part) = a.call_with("GET", &format!("/api/media/{}", md["id"].as_str().unwrap()), Some("alice"), &[("range", "bytes=0-5")]).await;
+    assert_eq!((s, part.as_slice()), (StatusCode::PARTIAL_CONTENT, b"# Plan".as_slice()));
+    // the card is a media card now, and only alice can read its files
+    let list = a.call("GET", "/api/notes", Some("alice"), vec![], false).await.2;
+    let list: serde_json::Value = serde_json::from_slice(&list).unwrap();
+    assert_eq!(list["notes"][0]["kind"], "media");
+    assert_eq!(list["notes"][0]["attachments"].as_array().unwrap().len(), 3);
+    assert_eq!(a.call("GET", &format!("/api/media/{}", pdf["id"].as_str().unwrap()), Some("bob"), vec![], false).await.0, StatusCode::NOT_FOUND);
+}
+
 async fn rejects_what_is_not_an_allowed_image(backend: &str) {
     let a = app("reject", backend);
     let id = a.new_card("alice", "x", false).await.1["id"].as_str().unwrap().to_string();
     let svg = b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>".to_vec();
     assert_eq!(a.attach("alice", &id, svg, "x.jpg").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE, "type comes from bytes, not the name");
-    assert_eq!(a.attach("alice", &id, b"%PDF-1.7".to_vec(), "a.pdf").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(a.attach("alice", &id, b"%PDF-1.7".to_vec(), "a.pdf").await.0, StatusCode::BAD_REQUEST, "an incomplete PDF");
+    assert_eq!(a.attach("alice", &id, b"<html><script>alert(1)</script>".to_vec(), "page.html").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE, "markup is not stored as text");
+    assert_eq!(a.attach("alice", &id, b"a\0b".to_vec(), "notes.txt").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE, "binary with a text name");
     assert_eq!(a.attach("alice", &id, jpeg(1)[..40].to_vec(), "cut.jpg").await.0, StatusCode::BAD_REQUEST);
     // a JPEG over the 20 MB image limit, and any body over the 25 MB upload limit
     let mut big_jpeg = jpeg(1);
@@ -250,4 +306,4 @@ async fn old_numeric_urls_and_made_up_ids_are_simply_not_found(backend: &str) {
     }
 }
 
-on_every_backend!(upload_strips_metadata_and_serves_safely, rejects_what_is_not_an_allowed_image, users_cannot_touch_each_others_media, files_dedupe_per_user_and_are_cleaned_up, move_endpoint_checks_owner_and_groups, old_numeric_urls_and_made_up_ids_are_simply_not_found);
+on_every_backend!(documents_and_text_files_are_served_safely, upload_strips_metadata_and_serves_safely, rejects_what_is_not_an_allowed_image, users_cannot_touch_each_others_media, files_dedupe_per_user_and_are_cleaned_up, move_endpoint_checks_owner_and_groups, old_numeric_urls_and_made_up_ids_are_simply_not_found);

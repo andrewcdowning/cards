@@ -205,3 +205,22 @@
   .meter { width: 120px; height: 8px; border-radius: 999px; border: var(--bw) solid var(--edge); overflow: hidden; }
   .meter i { display: block; height: 100%; width: 0; background: var(--tx); }
   .tray .tile.audio, .media-edit .tile.audio { display: grid; place-items: center; font: 600 12px var(--mono); color: var(--tx); }
+
+/* documents on cards (files.js) */
+.doc { margin: 0 0 10px; border: var(--bw) solid var(--edge); border-radius: 10px; overflow: hidden; background: var(--field); }
+.doc-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font: 500 12px var(--mono); }
+.doc-icon { font-size: 16px; }
+.doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.doc-size { color: var(--mu); }
+.doc-act { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.doc-body { padding: 0 10px 10px; font-size: 13px; }
+.doc-pre { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 var(--mono); }
+.doc-md { max-height: 360px; overflow: auto; }
+.doc-scroll { overflow: auto; max-height: 360px; }
+.doc-table { border-collapse: collapse; font: 12px var(--mono); }
+.doc-table th, .doc-table td { border: 1px solid var(--edge); padding: 3px 8px; text-align: left; white-space: nowrap; }
+.doc-table th { font-weight: 700; }
+.doc-pdf { display: block; width: 100%; height: 420px; border: 0; border-top: var(--bw) solid var(--edge); background: #fff; }
+.doc-pdf.compact { height: 260px; }
+.tray .tile.doc, .media-edit .tile.doc { width: 160px; display: grid; place-items: center; padding: 6px; }
+.doc-tile { font: 600 11px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

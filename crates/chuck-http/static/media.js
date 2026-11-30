@@ -8,13 +8,18 @@ import { refresh } from "./feed.js";
    preview, and drops all metadata (GPS location included). The server strips metadata again and checks every file.
    GIFs are kept as they are so animation survives. */
 export const MEDIA_ACCEPT = "image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif," +
-  "audio/webm,audio/ogg,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav,.m4a,.mp3,.ogg,.oga,.opus,.wav,.weba";
+  "audio/webm,audio/ogg,audio/mp4,audio/x-m4a,audio/mpeg,audio/wav,audio/x-wav,.m4a,.mp3,.ogg,.oga,.opus,.wav,.weba," +
+  "application/pdf,.pdf,text/plain,text/markdown,text/csv,.txt,.md,.markdown,.csv,.tsv,.json,.log,.yaml,.yml,.toml,.sql,.sh,.py,.js,.ts,.rs,.go,.java,.c,.h,.cpp,.rb,.css";
 const MAX_SIDE = 2560, THUMB_SIDE = 640;
 
 const isHeic = f => /image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name);
 const looksLikeImage = f => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|avif|hei[cf])$/i.test(f.name);
 const looksLikeAudio = f => /^audio\//.test(f.type) || /\.(m4a|mp3|ogg|oga|opus|wav|weba)$/i.test(f.name);
-export const looksLikeMedia = f => looksLikeImage(f) || looksLikeAudio(f);
+// Documents: PDFs, and text files the server accepts by name (see chuck-core media::TEXT_EXTENSIONS).
+const looksLikePdf = f => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+const looksLikeText = f => /\.(txt|text|log|md|markdown|csv|tsv|json|ya?ml|toml|ini|conf|env|sql|sh|rs|py|js|ts|go|java|kt|swift|c|h|cpp|hpp|cs|rb|php|css)$/i.test(f.name);
+const looksLikeDoc = f => looksLikePdf(f) || looksLikeText(f);
+export const looksLikeMedia = f => looksLikeImage(f) || looksLikeAudio(f) || looksLikeDoc(f);
 export const fmtDur = ms => { const t = Math.max(0, Math.round((ms || 0) / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 export const hasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
 // Encoding never waits forever: some browsers stall instead of failing on a format they cannot write.
@@ -100,6 +105,12 @@ function audioDuration(blob) {
 }
 
 async function prepareMedia(file) {
+  if (looksLikeDoc(file) && !looksLikeImage(file)) {
+    // sent as they are; the server checks them
+    const limit = looksLikePdf(file) ? 25 : 2;
+    if (file.size > limit * 1024 * 1024) throw new Error(`${file.name}: larger than ${limit} MB.`);
+    return { full: file, thumb: null, name: file.name, doc: true };
+  }
   if (!looksLikeAudio(file) || looksLikeImage(file)) return prepareImage(file);
   if (file.size > 25 * 1024 * 1024) throw new Error(`${file.name}: audio larger than 25 MB.`);
   return { full: file, thumb: null, name: file.name, audio: true, duration_ms: await audioDuration(file) };
@@ -118,7 +129,7 @@ export function addPending(files) {
     const item = { name: f.name, status: "preparing" };
     S.pendingMedia.push(item);
     prepareMedia(f)
-      .then(p => { item.prepared = p; item.audio = !!p.audio; item.url = p.audio ? null : URL.createObjectURL(p.thumb || p.full); item.status = "ready"; })
+      .then(p => { item.prepared = p; item.audio = !!p.audio; item.doc = !!p.doc; item.url = p.audio || p.doc ? null : URL.createObjectURL(p.thumb || p.full); item.status = "ready"; })
       .catch(e => { item.status = "error"; item.error = e.message; })
       .finally(renderTray);
   }
@@ -137,9 +148,10 @@ export function renderTray() {
   tray.replaceChildren(...S.pendingMedia.map(it => {
     const x = el("button", { className: "x", type: "button", textContent: "×", title: "Remove", onclick: () => dropPending(it) });
     if (it.status === "error") return el("div", { className: "tile error", textContent: it.error }, x);
-    const tile = el("div", { className: "tile" + (it.audio ? " audio" : ""), title: it.name });
+    const tile = el("div", { className: "tile" + (it.audio ? " audio" : "") + (it.doc ? " doc" : ""), title: it.name });
     if (it.url) tile.append(el("img", { src: it.url, alt: it.name }));
     if (it.audio) tile.append("♪ " + fmtDur(it.prepared?.duration_ms));
+    if (it.doc) tile.append(el("span", { className: "doc-tile", textContent: (/\.pdf$/i.test(it.name) ? "📄 " : "📝 ") + it.name }));
     if (it.status !== "ready") tile.append(el("span", { className: "st", textContent: it.status }));
     tile.append(x);
     return tile;
