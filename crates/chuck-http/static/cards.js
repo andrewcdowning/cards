@@ -3,6 +3,7 @@
 import { $, ITEM, S, api, el, fmtDue, fmtWhen, isList, listStats, nextOccurrence, paint, put, whenFields } from "./helpers.js";
 import { docIcon, isDoc } from "./files.js";
 import { linkPreviewsEl } from "./links.js";
+import { hasHtml, htmlBlockEl, htmlBlockEnd, renderHtml } from "./html.js";
 import { addToCard, fmtDur, hasFiles, mediaUrl, uploadImage } from "./media.js";
 import { mediaEl, recorderEl } from "./audio.js";
 import { dueFields } from "./composer.js";
@@ -19,7 +20,8 @@ export function cardEl(card, compact) { return (CARD_RENDERERS[card.kind] || not
 /* ---------- note card ---------- */
 /* ---------- Markdown ----------
    Rendered as DOM nodes with textContent only, never innerHTML, so note text cannot inject markup or scripts.
-   Raw HTML in a note is shown as plain text. Links must be http, https or mailto. Images are not rendered. */
+   HTML in a note is rendered through the allowlist in html.js (formatting, lists, tables, links); anything else in it is
+   dropped. Links must be http, https or mailto. Images are not rendered. */
 const INLINE = new RegExp([
   "`([^`\\n]+)`",                                            // 1 inline code
   "\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)",                      // 2,3 [text](url)
@@ -38,7 +40,12 @@ function mdLink(href, content) {
   return a;
 }
 
+/** Inline text: HTML through the allowlist when it has tags, otherwise Markdown. */
 function renderInline(text, inLink = false) {
+  return !inLink && hasHtml(text) ? renderHtml(text, renderInlineMd) : renderInlineMd(text, inLink);
+}
+
+function renderInlineMd(text, inLink = false) {
   const frag = document.createDocumentFragment();
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -46,12 +53,12 @@ function renderInline(text, inLink = false) {
     last = m.index + m[0].length;
     if (m[1] !== undefined) frag.append(el("code", { textContent: m[1] }));
     else if (m[2] !== undefined) {
-      if (SAFE_URL.test(m[3]) && !inLink) frag.append(mdLink(m[3], renderInline(m[2], true)));
+      if (SAFE_URL.test(m[3]) && !inLink) frag.append(mdLink(m[3], renderInlineMd(m[2], true)));
       else frag.append(m[0]);
-    } else if (m[4] !== undefined) frag.append(el("strong", {}, renderInline(m[4], inLink)));
-    else if (m[5] !== undefined) frag.append(el("s", {}, renderInline(m[5], inLink)));
-    else if (m[6] !== undefined) frag.append(el("em", {}, renderInline(m[6], inLink)));
-    else if (m[7] !== undefined) frag.append(el("em", {}, renderInline(m[7], inLink)));
+    } else if (m[4] !== undefined) frag.append(el("strong", {}, renderInlineMd(m[4], inLink)));
+    else if (m[5] !== undefined) frag.append(el("s", {}, renderInlineMd(m[5], inLink)));
+    else if (m[6] !== undefined) frag.append(el("em", {}, renderInlineMd(m[6], inLink)));
+    else if (m[7] !== undefined) frag.append(el("em", {}, renderInlineMd(m[7], inLink)));
     else if (m[8] !== undefined) frag.append(inLink ? m[8] : mdLink(m[8], m[8]));
     else if (m[9] !== undefined) {
       if (inLink) { frag.append(m[0]); continue; }
@@ -68,7 +75,7 @@ function renderInline(text, inLink = false) {
 const MD_HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const MD_UL = /^\s*[-*+]\s+/;
 const MD_OL = /^\s*\d+[.)]\s+/;
-const MD_BLOCK = line => /^```/.test(line) || /^#{1,6}\s/.test(line) || /^>/.test(line) || MD_HR.test(line) || MD_UL.test(line) || MD_OL.test(line);
+const MD_BLOCK = line => /^```/.test(line) || /^#{1,6}\s/.test(line) || /^>/.test(line) || MD_HR.test(line) || MD_UL.test(line) || MD_OL.test(line) || htmlBlockEnd([line], 0) > 0;
 
 export function renderMarkdown(text) {
   const frag = document.createDocumentFragment();
@@ -82,6 +89,11 @@ export function renderMarkdown(text) {
       for (i++; i < lines.length && !/^```/.test(lines[i]); i++) buf.push(lines[i]);
       i++; // closing fence
       frag.append(el("pre", {}, el("code", { textContent: buf.join("\n") })));
+    } else if (htmlBlockEnd(lines, i) > 0) {
+      // a table, list or other HTML block, which may span blank lines
+      const end = htmlBlockEnd(lines, i);
+      frag.append(htmlBlockEl(lines.slice(i, end).join("\n"), renderInlineMd));
+      i = end;
     } else if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
       frag.append(el("h" + m[1].length, {}, renderInline(m[2])));
       i++;

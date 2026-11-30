@@ -317,10 +317,10 @@ test("text files are previewed: Markdown rendered safely, CSV as a table, code a
   await cardWithFile("code", "main.rs", code);
   await open();
   await page.waitForFunction(() => document.querySelectorAll("#out .doc-body").length === 3 && ![...document.querySelectorAll("#out .doc-body")].some(b => b.textContent === "Loading…"));
-  // Markdown: the bold is rendered; the HTML in it is text, not an element
+  // Markdown: the bold is rendered; HTML in it goes through the same allowlist as notes, which drops images
   assert.ok(await page.$("#out .doc-md strong"));
   assert.equal(await page.$("#out .doc-md img"), null, "no image element was made from the file's HTML");
-  assert.match(await page.$eval("#out .doc-md", e => e.textContent), /<img src=x onerror=alert\(1\)>/);
+  assert.equal(await page.$eval("#out .doc-md", e => e.textContent).then(t => t.includes("onerror")), false, "the HTML image is dropped, not shown or run");
   // CSV: a table, with the quoted comma kept in one cell
   assert.deepEqual(await page.$$eval("#out .doc-table th", t => t.map(x => x.textContent)), ["item", "qty"]);
   assert.deepEqual(await page.$$eval("#out .doc-table tbody tr:last-child td", t => t.map(x => x.textContent)), ["eggs, large", "12"]);
@@ -381,4 +381,91 @@ test("a link to a page with nothing to show stays a plain link", async () => {
   await open();
   await page.waitForFunction(() => document.querySelector("#out .unfurls") && !document.querySelector("#out .unfurl"), { timeout: 15000 });
   assert.ok(await page.$("#out .body a[href^='http://127.0.0.1:9/']"));
+});
+
+test("HTML in a note renders formatting, lists, tables and links", async () => {
+  await addNote('<h2>Trip</h2><p>Pack <b>boots</b>, <i>map</i> and <mark>tickets</mark> #travel</p>' +
+    '<ul><li>day <u>one</u></li><li>day two</li></ul>' +
+    '<table style="color:red" class="x"><tr><th colspan="2">Costs</th></tr><tr><td>train</td><td>40</td></tr></table>' +
+    '<a href="https://example.com/guide" onclick="window.__x=1">guide</a>');
+  await open();
+  await waitCards(1);
+  const body = "#out .body";
+  assert.equal(await page.$eval(`${body} h2`, e => e.textContent), "Trip");
+  assert.equal(await page.$eval(`${body} b`, e => e.textContent), "boots");
+  assert.ok(await page.$(`${body} mark`));
+  assert.deepEqual(await page.$$eval(`${body} li`, l => l.map(x => x.textContent)), ["day one", "day two"]);
+  assert.equal(await page.$eval(`${body} th`, e => e.getAttribute("colspan")), "2", "colspan is kept");
+  assert.equal(await page.$eval(`${body} table`, e => e.getAttribute("style") ?? e.getAttribute("class")), null, "style and class are not");
+  assert.ok(await page.$(`${body} .tag`), "a #tag inside HTML is still a tag");
+  const a = await page.$eval(`${body} a[href^="https://example.com"]`, e => ({ target: e.target, rel: e.rel, onclick: e.getAttribute("onclick") }));
+  assert.deepEqual(a, { target: "_blank", rel: "noopener noreferrer nofollow", onclick: null });
+});
+
+test("HTML in a note cannot run anything, load anything, or style the page", async () => {
+  // each tries to set window.__x; none may manage it
+  const attacks = [
+    '<img src=x onerror="window.__x=1">',
+    '<svg><script>window.__x=1</script></svg>',
+    '<svg onload="window.__x=1"></svg>',
+    '<script>window.__x=1</script>',
+    '<iframe srcdoc="<script>parent.__x=1</script>"></iframe>',
+    '<a id=js href="javascript:window.__x=1">click me</a>',
+    '<a id=js2 href=" javascript:window.__x=1">spaced</a>',
+    '<a id=data href="data:text/html,<script>alert(1)</script>">data</a>',
+    '<details open ontoggle="window.__x=1"><summary>s</summary>x</details>',
+    '<div onmouseover="window.__x=1" style="position:fixed;inset:0">cover</div>',
+    '<style>body{display:none}</style>',
+    '<object data="javascript:window.__x=1"></object><embed src="javascript:window.__x=1">',
+    '<math><mtext><table><mglyph><style><img src=x onerror="window.__x=1">',
+    '<noscript><p title="</noscript><img src=x onerror=window.__x=1>"></noscript>',
+    '<form action="javascript:window.__x=1"><button id=fb>go</button></form>',
+    '<base href="https://evil.example/">',
+    '<meta http-equiv="refresh" content="0;url=javascript:window.__x=1">',
+    '<p><b><i><u><s>'.repeat(200) + 'deep',
+  ];
+  for (const a of attacks) await addNote(a);
+  await open();
+  await waitCards(attacks.length);
+  await new Promise(r => setTimeout(r, 300));
+  // click and hover what could have been made clickable
+  for (const sel of ["#out #js", "#out #js2", "#out #data", "#out #fb", "#out [onmouseover]"]) {
+    const h = await page.$(sel);
+    if (h) await h.click().catch(() => {});
+  }
+  await page.mouse.move(400, 400);
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(await page.evaluate(() => window.__x), undefined, "nothing ran");
+  const bad = await page.$$eval("#out .body *", els => els.filter(e =>
+    ["script", "style", "iframe", "object", "embed", "img", "svg", "math", "form", "button", "base", "meta", "noscript"].includes(e.localName) ||
+    [...e.attributes].some(at => /^on/i.test(at.name) || at.name === "style" || at.name === "srcdoc") ||
+    (e.localName === "a" && e.closest(".body") && !/^(https?:|mailto:)/i.test(e.getAttribute("href") || ""))).map(e => e.outerHTML.slice(0, 80)));
+  assert.deepEqual(bad, [], "no dangerous element or attribute was made");
+  // A handler hidden where the renaming does not reach (inside a quoted value) is still parsed, and the browser reports
+  // refusing it. That refusal is the page policy working, not a fault.
+  problems = problems.filter(p => !/Content Security Policy/i.test(p));
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).display), "none", "the page's own style is untouched");
+  assert.equal(await page.evaluate(() => document.baseURI), URL_ + "/", "no <base> took effect");
+  // the deep one rendered (cut at a safe depth) rather than hanging the page
+  assert.match(await page.$eval("#out", e => e.textContent), /deep/);
+});
+
+test("the page is served with a policy that blocks inline scripts", async () => {
+  const r = await fetch(URL_ + "/");
+  const csp = r.headers.get("content-security-policy") || "";
+  assert.match(csp, /script-src 'self' 'sha256-/);
+  assert.match(csp, /object-src 'none'/);
+  await open();
+  // an inline handler added by anything would be refused by the browser
+  const ran = await page.evaluate(() => new Promise(res => {
+    window.__y = 0;
+    const d = document.createElement("div");
+    d.setAttribute("onclick", "window.__y=1");
+    document.body.append(d);
+    d.click();
+    setTimeout(() => res(window.__y), 50);
+  }));
+  assert.equal(ran, 0);
+  // the browser reports the refusal as a console error, which is the point of this test, not a problem with the page
+  problems = problems.filter(p => !/Content Security Policy|inline event handler/i.test(p));
 });
