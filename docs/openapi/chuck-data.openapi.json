@@ -92,6 +92,150 @@
                 }
             }
         },
+        "/api/links/preview": {
+            "get": {
+                "description": "A preview of a web page linked from one of the caller's cards: title, description, site name and picture, as the page\ndescribes itself (Open Graph tags, or its title). The first request fetches the page, which can take a few seconds; later\nones answer from what was kept. `ok` is false when the page had nothing to show or could not be reached (it is tried again\nafter a day). 404 when this server does not make link previews.",
+                "operationId": "GetLinkPreview",
+                "parameters": [
+                    {
+                        "name": "url",
+                        "in": "query",
+                        "description": "An http or https address.",
+                        "schema": {
+                            "type": "string",
+                            "description": "An http or https address."
+                        },
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "GetLinkPreview 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GetLinkPreviewResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/links/{id}/image": {
+            "get": {
+                "description": "The picture of a link preview. Served by this server, so the page never loads anything from the linked site.",
+                "operationId": "GetLinkImage",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    },
+                    {
+                        "name": "v",
+                        "in": "query",
+                        "description": "The version from the preview's `image` address. Only the current version may be cached for long.",
+                        "schema": {
+                            "type": "string",
+                            "description": "The version from the preview's `image` address. Only the current version may be cached for long."
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "GetLinkImage 200 response",
+                        "headers": {
+                            "Content-Type": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/octet-stream": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GetLinkImageOutputPayload"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/media/{id}": {
             "delete": {
                 "operationId": "DeleteMedia",
@@ -1550,6 +1694,44 @@
                 "enum": [
                     "accepted",
                     "dismissed"
+                ]
+            },
+            "GetLinkImageOutputPayload": {
+                "type": "string",
+                "format": "byte"
+            },
+            "GetLinkPreviewResponseContent": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string"
+                    },
+                    "ok": {
+                        "type": "boolean"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "site": {
+                        "type": "string"
+                    },
+                    "image": {
+                        "type": "string",
+                        "description": "Where to load the picture from (`GetLinkImage`), when there is one."
+                    },
+                    "image_width": {
+                        "type": "number"
+                    },
+                    "image_height": {
+                        "type": "number"
+                    }
+                },
+                "required": [
+                    "ok",
+                    "url"
                 ]
             },
             "GetMediaOutputPayload": {

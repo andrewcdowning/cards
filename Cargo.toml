@@ -34,6 +34,7 @@ chuck-store-sqlite = { path = "crates/chuck-store-sqlite" }
 chuck-store-dynamodb = { path = "crates/chuck-store-dynamodb" }
 chuck-http = { path = "crates/chuck-http" }
 chuck-webpush = { path = "crates/chuck-webpush" }
+chuck-unfurl = { path = "crates/chuck-unfurl" }
 
 [dev-dependencies]
 aws-config = { version = "1", features = ["behavior-version-latest"] }

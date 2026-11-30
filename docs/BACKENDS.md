@@ -14,7 +14,7 @@ and is the shortest worked example (about 500 lines, no SQL).
 
 ## What to implement
 
-Five traits, all over plain records, and all async (`#[async_trait]`, so a backend can be held as `Arc<dyn Store>`). `Store` is implemented for you once a type has all five.
+Six traits, all over plain records, and all async (`#[async_trait]`, so a backend can be held as `Arc<dyn Store>`). `Store` is implemented for you once a type has all six.
 
 | Trait | Crate | What it is for |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ Five traits, all over plain records, and all async (`#[async_trait]`, so a backe
 | `AccountRecords` | `chuck-control` | Account rows: get, insert-if-absent, update profile, set status, list, remove. |
 | `OwnerRecords` | `chuck-data` (re-exported by `chuck-control`) | What the data plane tells the control plane: usage counts, the names of the owner's files, and purging an owner. |
 | `NotifyRecords` | `chuck-data` | Where each person wants reminders sent (targets), which reminders are due for them, a compare-and-set to move one on, and server settings such as the push signing key. See `docs/REMINDERS.md`. |
+| `LinkRecords` | `chuck-data` | Kept previews of linked pages, per owner and link. Their pictures are files: include them in `blob_keys` and `all_blob_keys`, and delete previews in `purge_rows`. |
 
 Then the glue, which is a few lines: `HasRecords` and `HasTagModel` on your store type. Anything with both is a `NoteStore`
 automatically (a blanket impl in `chuck-data`), so there is nothing else to write. See the end of `mem.rs`.

@@ -105,6 +105,7 @@ cases!(
     paging,
     paging_groups,
     notify_records,
+    link_records,
     card_kinds,
     attachment_cap,
     ownership_is_checked_first,

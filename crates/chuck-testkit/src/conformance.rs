@@ -12,6 +12,7 @@
 use chuck_core::model::Identity;
 use chuck_data::blob::{BlobRef, BlobStore, MemBlobStore};
 use chuck_control::{AccountRecords, AccountService, AccountStatus, OwnerPurger, OwnerRecords, Role, Store};
+use chuck_data::links::LinkPreview;
 use chuck_data::notify::Target;
 use chuck_data::store::*;
 use std::sync::Arc;
@@ -710,4 +711,53 @@ pub async fn notify_records(make: &Make) {
     s.purge_rows("me").await.unwrap();
     assert!(s.targets("me").await.unwrap().is_empty());
     assert_eq!(s.targets("you").await.unwrap().len(), 1);
+}
+
+fn link(id: &str, image: Option<&str>) -> LinkPreview {
+    LinkPreview {
+        id: id.into(),
+        url: format!("https://example.com/{id}"),
+        title: Some("A page".into()),
+        description: None,
+        site: Some("example.com".into()),
+        image: image.map(BlobRef::from_stored),
+        image_width: image.map(|_| 1200),
+        image_height: image.map(|_| 630),
+        ok: true,
+        fetched_at: 100,
+    }
+}
+
+/// Link previews: kept per owner, replaced by id, their pictures count as files in use, and deleting an account removes them.
+pub async fn link_records(make: &Make) {
+    let s = make();
+    assert_eq!(s.get_link("me", "a").await.unwrap(), None);
+    s.put_link("me", &link("a", Some("me/pic1"))).await.unwrap();
+    s.put_link("you", &link("a", None)).await.unwrap();
+    assert_eq!(s.get_link("me", "a").await.unwrap(), Some(link("a", Some("me/pic1"))));
+    assert_eq!(s.get_link("you", "a").await.unwrap().unwrap().image, None, "the same link is a separate record per owner");
+    assert_eq!(s.get_link("them", "a").await.unwrap(), None);
+
+    // replacing keeps one record, with the new values
+    let mut failed = link("a", None);
+    failed.ok = false;
+    failed.title = None;
+    failed.fetched_at = 200;
+    s.put_link("me", &failed).await.unwrap();
+    assert_eq!(s.get_link("me", "a").await.unwrap(), Some(failed));
+    s.put_link("me", &link("a", Some("me/pic2"))).await.unwrap();
+
+    // pictures are files in use, for the sweeper and for deleting an account
+    s.put_link("me", &link("b", Some("me/pic3"))).await.unwrap();
+    let mine = s.blob_keys("me").await.unwrap();
+    assert!(mine.contains(&"me/pic2".to_string()) && mine.contains(&"me/pic3".to_string()), "{mine:?}");
+    assert!(!mine.contains(&"me/pic1".to_string()), "the replaced picture is no longer used");
+    let all = s.all_blob_keys().await.unwrap();
+    assert!(all.contains(&"me/pic2".to_string()) && all.contains(&"me/pic3".to_string()), "{all:?}");
+    assert!(s.blob_keys("you").await.unwrap().is_empty());
+
+    s.purge_rows("me").await.unwrap();
+    assert_eq!(s.get_link("me", "a").await.unwrap(), None);
+    assert!(s.blob_keys("me").await.unwrap().is_empty());
+    assert!(s.get_link("you", "a").await.unwrap().is_some(), "other owners keep theirs");
 }

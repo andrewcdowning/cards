@@ -25,7 +25,8 @@ use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::{PublicKey, SecretKey};
 use rand_core::OsRng;
 use sha2::Sha256;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use chuck_core::net::is_public;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 pub const CHANNEL: &str = "webpush";
@@ -146,43 +147,6 @@ pub fn decrypt(body: &[u8], ua_secret: &SecretKey, auth: &[u8]) -> Result<Vec<u8
 }
 
 // ---------------------------------------------------------------- where it may connect
-
-/// True for an address that is on the public internet. Everything a server could be tricked into reaching on its own
-/// network (loopback, private ranges, link-local including cloud metadata addresses, and so on) is false.
-pub fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(a) => is_public_v4(a),
-        IpAddr::V6(a) => {
-            if let Some(v4) = a.to_ipv4_mapped() {
-                return is_public_v4(v4);
-            }
-            let s = a.segments();
-            !(a.is_unspecified()
-                || a.is_loopback()
-                || a.is_multicast()
-                || (s[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
-                || (s[0] & 0xffc0) == 0xfe80 // fe80::/10 link local
-                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
-                || a == Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1))
-        }
-    }
-}
-
-fn is_public_v4(a: Ipv4Addr) -> bool {
-    let o = a.octets();
-    !(a.is_unspecified()
-        || a.is_loopback()
-        || a.is_private()
-        || a.is_link_local()
-        || a.is_broadcast()
-        || a.is_multicast()
-        || a.is_documentation()
-        || o[0] == 0
-        || (o[0] == 100 && (o[1] & 0xc0) == 64) // 100.64.0.0/10 shared address space
-        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24
-        || (o[0] == 198 && (o[1] & 0xfe) == 18) // 198.18.0.0/15 benchmarking
-        || o[0] >= 240)
-}
 
 /// Resolves names for the HTTP client and drops every address that is not public, so a name that points inside the
 /// network (or is changed to point there after it was checked) cannot be connected to.
@@ -422,20 +386,6 @@ mod tests {
         assert_eq!(v.public_key(), again.public_key());
         assert!(Vapid::from_private_key("not a key", "x").is_err());
         assert!(Vapid::from_private_key(&B64.encode([0u8; 32]), "x").is_err(), "zero is not a valid private key");
-    }
-
-    #[test]
-    fn only_public_addresses_pass() {
-        for ok in ["8.8.8.8", "142.250.80.46", "2607:f8b0:4004:c07::71", "::ffff:8.8.8.8"] {
-            assert!(is_public(ok.parse().unwrap()), "{ok}");
-        }
-        for no in [
-            "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "198.18.0.1",
-            "224.0.0.1", "255.255.255.255", "240.0.0.1", "192.0.2.1", "::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1", "::ffff:127.0.0.1",
-            "::ffff:10.0.0.1", "2001:db8::1",
-        ] {
-            assert!(!is_public(no.parse().unwrap()), "{no}");
-        }
     }
 
     #[test]

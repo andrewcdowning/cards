@@ -10,6 +10,7 @@
 //! | `O#<owner>` | `R#<id>` | an auto-tag rule |
 //! | `O#<owner>` | `F#<id>` | one accepted or dismissed tag suggestion |
 //! | `O#<owner>` | `T#<channel>#<hash of key>` | somewhere to send reminders |
+//! | `O#<owner>` | `L#<id>` | a preview of a linked web page |
 //! | `O#<owner>` | `V` | the owner's revision (`rev`, for safe concurrent writes) and text version (`tv`, for tag models) |
 //! | `U` | `<id>` | an account |
 //! | `S` | `<key>` | a server setting |
@@ -31,6 +32,7 @@ use aws_sdk_dynamodb::types::{
 use aws_sdk_dynamodb::Client;
 use chuck_control::{AccountRecords, OwnerRecords, Usage};
 use chuck_data::blob::BlobRef;
+use chuck_data::links::{LinkPreview, LinkRecords};
 use chuck_data::notify::{DueReminder, NotifyRecords, Target};
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::service::HasRecords;
@@ -931,13 +933,9 @@ impl OwnerRecords for DynamoStore {
     }
 
     async fn blob_keys(&self, owner: &str) -> Result<Vec<String>> {
-        let mut keys: Vec<String> = self
-            .inner
-            .query_prefix(&self.inner.keys.owner(owner), "A#")
-            .await?
-            .iter()
-            .flat_map(|i| get_s(i, "blob_key").into_iter().chain(get_s(i, "thumb_key")))
-            .collect();
+        let pk = self.inner.keys.owner(owner);
+        let (atts, links) = futures_util::try_join!(self.inner.query_prefix(&pk, "A#"), self.inner.query_prefix(&pk, "L#"))?;
+        let mut keys: Vec<String> = atts.iter().chain(links.iter()).flat_map(|i| get_s(i, "blob_key").into_iter().chain(get_s(i, "thumb_key"))).collect();
         keys.sort();
         keys.dedup();
         Ok(keys)
@@ -958,6 +956,46 @@ impl OwnerRecords for DynamoStore {
         self.delete_keys(keys).await?;
         self.models.forget(owner);
         Ok(())
+    }
+}
+
+#[async_trait]
+impl LinkRecords for DynamoStore {
+    async fn get_link(&self, owner: &str, id: &str) -> Result<Option<LinkPreview>> {
+        let Some(i) = self.inner.get(&self.inner.keys.owner(owner), &format!("L#{id}")).await? else { return Ok(None) };
+        Ok(Some(LinkPreview {
+            id: req_s(&i, "id")?,
+            url: req_s(&i, "url")?,
+            title: get_s(&i, "title"),
+            description: get_s(&i, "description"),
+            site: get_s(&i, "site"),
+            image: get_s(&i, "blob_key").map(BlobRef::from_stored),
+            image_width: get_n(&i, "image_w"),
+            image_height: get_n(&i, "image_h"),
+            ok: get_bool(&i, "ok"),
+            fetched_at: get_n(&i, "fetched_at").unwrap_or(0),
+        }))
+    }
+
+    async fn put_link(&self, owner: &str, p: &LinkPreview) -> Result<()> {
+        let k = &self.inner.keys;
+        let mut i = key(&k.owner(owner), &format!("L#{}", p.id));
+        i.insert("id".into(), s(p.id.clone()));
+        i.insert("url".into(), s(p.url.clone()));
+        opt_s(&mut i, "title", &p.title);
+        opt_s(&mut i, "description", &p.description);
+        opt_s(&mut i, "site", &p.site);
+        opt_n(&mut i, "image_w", p.image_width);
+        opt_n(&mut i, "image_h", p.image_height);
+        i.insert("ok".into(), AttributeValue::Bool(p.ok));
+        i.insert("fetched_at".into(), n(p.fetched_at));
+        if let Some(img) = &p.image {
+            // in the `files` index, so the sweeper keeps the picture
+            i.insert("blob_key".into(), s(img.key()));
+            i.insert("file_pk".into(), s(k.files()));
+            i.insert("file_sk".into(), s(format!("{owner}#L{}", p.id)));
+        }
+        self.put(i).await
     }
 }
 

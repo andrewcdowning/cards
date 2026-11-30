@@ -21,10 +21,10 @@ pub use chuck_data::owner::{OwnerRecords, Usage};
 
 /// A complete storage backend: the data plane's `NoteStore`, the control plane's account records, what the data plane tells
 /// the control plane about an owner, and the plain questions the tag tools ask (`TagSource`). This is what the HTTP edge,
-/// the server and the command-line tools are built on; it is implemented automatically for anything that has all five. To
-/// add a database, implement those five (see docs/BACKENDS.md).
-pub trait Store: chuck_data::store::NoteStore + AccountRecords + OwnerRecords + chuck_data::tagmodel::TagSource + chuck_data::notify::NotifyRecords {}
-impl<T: chuck_data::store::NoteStore + AccountRecords + OwnerRecords + chuck_data::tagmodel::TagSource + chuck_data::notify::NotifyRecords> Store for T {}
+/// the server and the command-line tools are built on; it is implemented automatically for anything that has all six. To
+/// add a database, implement those six (see docs/BACKENDS.md).
+pub trait Store: chuck_data::store::NoteStore + AccountRecords + OwnerRecords + chuck_data::tagmodel::TagSource + chuck_data::notify::NotifyRecords + chuck_data::links::LinkRecords {}
+impl<T: chuck_data::store::NoteStore + AccountRecords + OwnerRecords + chuck_data::tagmodel::TagSource + chuck_data::notify::NotifyRecords + chuck_data::links::LinkRecords> Store for T {}
 
 /// How long a resolved account is reused before the account record is read again.
 pub const DEFAULT_ACCOUNT_CACHE: Duration = Duration::from_secs(30);

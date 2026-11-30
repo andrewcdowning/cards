@@ -6,6 +6,7 @@ pub mod domain;
 pub mod export;
 pub mod media;
 pub mod model;
+pub mod net;
 pub mod sync;
 pub mod tagging;
 pub mod zip;

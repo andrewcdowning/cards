@@ -2,6 +2,7 @@
 // A page module (see crates/chuck-http/src/assets.rs). Imports what it uses; exports what other modules use.
 import { $, ITEM, S, api, el, fmtDue, fmtWhen, isList, listStats, nextOccurrence, paint, put, whenFields } from "./helpers.js";
 import { docIcon, isDoc } from "./files.js";
+import { linkPreviewsEl } from "./links.js";
 import { addToCard, fmtDur, hasFiles, mediaUrl, uploadImage } from "./media.js";
 import { mediaEl, recorderEl } from "./audio.js";
 import { dueFields } from "./composer.js";
@@ -202,6 +203,8 @@ function noteEl(n, compact) {
   if (media) content.append(media);
   const body = bodyEl(n, card);
   content.append(body);
+  const previews = linkPreviewsEl(n.body);
+  if (previews) content.append(previews);
   // Every tag is shown on the card (written in the text or added by a rule); click one to filter.
   if (n.tags.length) {
     content.append(el("div", { className: "autotags" },

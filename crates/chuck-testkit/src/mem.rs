@@ -10,6 +10,7 @@
 use chuck_control::{AccountRecords, OwnerRecords, Usage};
 use chuck_core::domain::order::Slot;
 use chuck_data::blob::BlobRef;
+use chuck_data::links::{LinkPreview, LinkRecords};
 use chuck_data::notify::{DueReminder, NotifyRecords, Target};
 use chuck_data::records::{AttachmentRecord, NoteRecord, NoteRecords, RecordQuery, RecordTx};
 use chuck_data::service::HasRecords;
@@ -31,6 +32,8 @@ struct State {
     targets: Vec<(String, Target, u64)>,
     settings: BTreeMap<String, String>,
     next_target: u64,
+    /// (owner, id) -> preview
+    links: BTreeMap<(String, String), LinkPreview>,
 }
 
 #[derive(Default)]
@@ -268,6 +271,7 @@ impl OwnerRecords for MemRecords {
         let st = self.state.lock().await;
         let mut keys: Vec<String> =
             st.records.attachments.values().filter(|(o, _, _)| o == owner).flat_map(|(_, _, a)| std::iter::once(a.file.key().to_string()).chain(a.preview.as_ref().map(|p| p.key().to_string()))).collect();
+        keys.extend(st.links.iter().filter(|((o, _), _)| o == owner).filter_map(|(_, p)| p.image.as_ref().map(|i| i.key().to_string())));
         keys.sort();
         keys.dedup();
         Ok(keys)
@@ -276,6 +280,7 @@ impl OwnerRecords for MemRecords {
     async fn all_blob_keys(&self) -> Result<Vec<String>> {
         let st = self.state.lock().await;
         let mut keys: Vec<String> = st.records.attachments.values().flat_map(|(_, _, a)| std::iter::once(a.file.key().to_string()).chain(a.preview.as_ref().map(|p| p.key().to_string()))).collect();
+        keys.extend(st.links.values().filter_map(|p| p.image.as_ref().map(|i| i.key().to_string())));
         keys.sort();
         keys.dedup();
         Ok(keys)
@@ -288,6 +293,7 @@ impl OwnerRecords for MemRecords {
         st.records.rules.retain(|_, (o, _)| o != owner);
         st.feedback.retain(|(o, _)| o != owner);
         st.targets.retain(|(o, _, _)| o != owner);
+        st.links.retain(|(o, _), _| o != owner);
         *st.versions.entry(owner.to_string()).or_insert(0) += 1;
         Ok(())
     }
@@ -379,6 +385,27 @@ impl NotifyRecords for MemStore {
     }
     async fn setting_or_init(&self, key: &str, init: String) -> Result<String> {
         self.records.setting_or_init(key, init).await
+    }
+}
+
+#[async_trait]
+impl LinkRecords for MemRecords {
+    async fn get_link(&self, owner: &str, id: &str) -> Result<Option<LinkPreview>> {
+        Ok(self.state.lock().await.links.get(&(owner.to_string(), id.to_string())).cloned())
+    }
+    async fn put_link(&self, owner: &str, p: &LinkPreview) -> Result<()> {
+        self.state.lock().await.links.insert((owner.to_string(), p.id.clone()), p.clone());
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl LinkRecords for MemStore {
+    async fn get_link(&self, owner: &str, id: &str) -> Result<Option<LinkPreview>> {
+        self.records.get_link(owner, id).await
+    }
+    async fn put_link(&self, owner: &str, p: &LinkPreview) -> Result<()> {
+        self.records.put_link(owner, p).await
     }
 }
 

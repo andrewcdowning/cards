@@ -7,7 +7,7 @@ pub mod cli;
 // library has always had, so `chuck::store::NoteStore` and `chuck::api::router` still work.
 pub use chuck_control as control;
 pub use chuck_core::{domain, export, media, tagging, zip};
-pub use chuck_data::{notify, blob, owner, records, service, store, tagmodel};
+pub use chuck_data::{links, notify, blob, owner, records, service, store, tagmodel};
 pub use chuck_http::{api, auth};
 pub use chuck_mgmt as admin;
 pub use chuck_store_sqlite as sqlite;
@@ -52,6 +52,10 @@ pub struct Options {
     /// Most threads for blocking work: file reads and writes, address checks, push deliveries (`CHUCK_BLOCKING_THREADS`,
     /// default 32). Work beyond that waits its turn.
     pub blocking_threads: usize,
+    /// Previews of links on cards, fetched by the server (`CHUCK_LINK_PREVIEWS`, default on; `0` turns them off).
+    pub link_previews: bool,
+    /// Replaces the built-in fetcher for link previews (for tests, or a fetcher that goes through a proxy).
+    pub unfurler: Option<Arc<dyn chuck_data::links::Unfurler>>,
 }
 
 impl Options {
@@ -96,6 +100,8 @@ impl Options {
                 None => Some(std::time::Duration::from_secs(30)),
             },
             channels: Vec::new(),
+            link_previews: std::env::var("CHUCK_LINK_PREVIEWS").map(|v| !matches!(v.trim(), "0" | "off" | "false")).unwrap_or(true),
+            unfurler: None,
             blocking_threads: std::env::var("CHUCK_BLOCKING_THREADS").ok().and_then(|v| v.trim().parse().ok()).filter(|n: &usize| *n > 0).unwrap_or(chuck_core::blocking::DEFAULT_THREADS),
         }
     }
@@ -195,6 +201,18 @@ pub async fn run(opts: Options) -> Result<(), String> {
     }
     let records: Arc<dyn notify::NotifyRecords> = store.clone();
     let mut state = api::AppState::new(store, cfg.auth, blobs).with_admins(admins).with_account_cache(opts.account_cache);
+    if opts.link_previews {
+        let u: Arc<dyn chuck_data::links::Unfurler> = match opts.unfurler {
+            Some(u) => u,
+            // Never for a real server: lets the browser tests preview a fake site on this machine.
+            None if std::env::var("CHUCK_LINK_PREVIEWS_ALLOW_LOCAL").as_deref() == Ok("1") => {
+                eprintln!("WARNING: link previews may fetch from this machine and private networks (CHUCK_LINK_PREVIEWS_ALLOW_LOCAL=1); for tests only");
+                Arc::new(chuck_unfurl::WebUnfurler::allowing_local())
+            }
+            None => Arc::new(chuck_unfurl::WebUnfurler::new()),
+        };
+        state = state.with_link_previews(u);
+    }
     let mut channels = opts.channels;
     if opts.push {
         let subject = opts.push_subject;

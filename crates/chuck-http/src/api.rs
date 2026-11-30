@@ -32,6 +32,8 @@ pub struct AppState {
     account_cache: Duration,
     /// Browser push, when this server runs it. Without it the push routes answer 404 and the page keeps its in-tab alerts.
     pub webpush: Option<Arc<chuck_webpush::WebPush>>,
+    /// Fetches link previews, when this server makes them. Without it the preview routes answer 404 and cards show plain links.
+    pub unfurler: Option<Arc<dyn chuck_data::links::Unfurler>>,
 }
 
 impl AppState {
@@ -39,12 +41,18 @@ impl AppState {
     pub fn new(store: Arc<dyn Store>, auth: Arc<dyn Authenticator>, blobs: Arc<dyn BlobStore>) -> Self {
         let admins = Arc::new(HashSet::new());
         let (accounts, admin) = Self::build(&store, &blobs, &admins, DEFAULT_ACCOUNT_CACHE);
-        Self { store, auth, blobs, accounts, admin, admins, account_cache: DEFAULT_ACCOUNT_CACHE, webpush: None }
+        Self { store, auth, blobs, accounts, admin, admins, account_cache: DEFAULT_ACCOUNT_CACHE, webpush: None, unfurler: None }
     }
 
     /// Accept browser push subscriptions and publish the server's public key.
     pub fn with_webpush(mut self, w: Arc<chuck_webpush::WebPush>) -> Self {
         self.webpush = Some(w);
+        self
+    }
+
+    /// Make previews of linked web pages with this fetcher.
+    pub fn with_link_previews(mut self, u: Arc<dyn chuck_data::links::Unfurler>) -> Self {
+        self.unfurler = Some(u);
         self
     }
 
@@ -147,6 +155,8 @@ pub fn data_routes() -> Router<AppState> {
         .route("/api/rules", get(rules).post(add_rule))
         .route("/api/rules/apply", post(apply_rules))
         .route("/api/rules/:id", delete(delete_rule))
+        .route("/api/links/preview", get(link_preview))
+        .route("/api/links/:id/image", get(link_image))
         .route("/api/push/key", get(push_key))
         .route("/api/push/subscription", post(push_subscribe))
         .route("/api/push/unsubscribe", post(push_unsubscribe))
@@ -304,6 +314,46 @@ async fn list(State(s): State<AppState>, Authed(p): Authed, Query(q): Query<Note
     let o = p.id.clone();
     let st = s.store.clone();
     Ok(Json(st.list_page(&o, &q).await?))
+}
+
+#[derive(Deserialize)]
+struct LinkQuery {
+    url: String,
+}
+
+/// What clients see of a link preview. The picture is served by id, never by the page's own address, so the page never loads
+/// anything from another site.
+fn link_view(p: &chuck_data::links::LinkPreview) -> serde_json::Value {
+    let image = p.image_version().map(|v| format!("/api/links/{}/image?v={v}", p.id));
+    serde_json::json!({
+        "url": p.url, "ok": p.ok, "title": p.title, "description": p.description, "site": p.site,
+        "image": image, "image_width": p.image_width, "image_height": p.image_height,
+    })
+}
+
+const LINKS_OFF: &str = "link previews are turned off on this server";
+
+/// The preview of a link on one of the caller's cards: kept from before, or fetched now (which can take a few seconds).
+async fn link_preview(State(s): State<AppState>, Authed(p): Authed, Query(q): Query<LinkQuery>) -> Result<impl IntoResponse, ApiError> {
+    let u = s.unfurler.clone().ok_or(ApiError(StatusCode::NOT_FOUND, LINKS_OFF.into()))?;
+    let preview = chuck_data::links::LinkService::new(&*s.store, &*s.blobs, &*u).preview(&p.id, &q.url).await?;
+    Ok(([(header::CACHE_CONTROL, "private, no-cache")], Json(link_view(&preview))))
+}
+
+async fn link_image(State(s): State<AppState>, Authed(p): Authed, Path(id): Path<String>, Query(q): Query<MediaQuery>) -> Result<Response, ApiError> {
+    let u = s.unfurler.clone().ok_or(ApiError(StatusCode::NOT_FOUND, LINKS_OFF.into()))?;
+    let (preview, bytes) = chuck_data::links::LinkService::new(&*s.store, &*s.blobs, &*u).image(&p.id, &id).await?;
+    let v = preview.image_version();
+    let cache = if q.v.is_some() && q.v == v { "private, max-age=31536000, immutable" } else { "private, no-cache" };
+    let mime = media::sniff(&bytes).unwrap_or("application/octet-stream");
+    let mut resp = bytes.into_response();
+    let hd = resp.headers_mut();
+    hd.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    hd.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    hd.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"));
+    hd.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    hd.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
+    Ok(resp)
 }
 
 /// The most devices one account can ask to be told on.
