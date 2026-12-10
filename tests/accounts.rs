@@ -2,13 +2,13 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::auth::{Authenticator, Identity};
-use chuck::blob::MemBlobStore;
-use chuck::control::{AccountRecords, AccountService, AccountStatus, OwnerData, OwnerPurger, OwnerRecords, Usage};
-use chuck_testkit::mem::MemStore;
-use chuck::sqlite::SqliteStore;
-use chuck::store::{NoteInput, NoteStore, StoreError, User};
-use chuck::api;
+use cards::auth::{Authenticator, Identity};
+use cards::blob::MemBlobStore;
+use cards::control::{AccountRecords, AccountService, AccountStatus, OwnerData, OwnerPurger, OwnerRecords, Usage};
+use cards_testkit::mem::MemStore;
+use cards::sqlite::SqliteStore;
+use cards::store::{NoteInput, NoteStore, StoreError, User};
+use cards::api;
 use http_body_util::BodyExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -27,23 +27,23 @@ struct Counting {
 
 #[async_trait::async_trait]
 impl AccountRecords for Counting {
-    async fn account(&self, id: &str) -> chuck::store::Result<Option<User>> {
+    async fn account(&self, id: &str) -> cards::store::Result<Option<User>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.account(id).await
     }
-    async fn insert_account_if_absent(&self, u: &User) -> chuck::store::Result<bool> {
+    async fn insert_account_if_absent(&self, u: &User) -> cards::store::Result<bool> {
         self.inner.insert_account_if_absent(u).await
     }
-    async fn update_account_profile(&self, id: &str, n: Option<&str>, r: &str, l: Option<i64>) -> chuck::store::Result<()> {
+    async fn update_account_profile(&self, id: &str, n: Option<&str>, r: &str, l: Option<i64>) -> cards::store::Result<()> {
         self.inner.update_account_profile(id, n, r, l).await
     }
-    async fn set_account_status(&self, id: &str, s: &str) -> chuck::store::Result<bool> {
+    async fn set_account_status(&self, id: &str, s: &str) -> cards::store::Result<bool> {
         self.inner.set_account_status(id, s).await
     }
-    async fn list_accounts(&self) -> chuck::store::Result<Vec<User>> {
+    async fn list_accounts(&self) -> cards::store::Result<Vec<User>> {
         self.inner.list_accounts().await
     }
-    async fn remove_account(&self, id: &str) -> chuck::store::Result<bool> {
+    async fn remove_account(&self, id: &str) -> cards::store::Result<bool> {
         self.inner.remove_account(id).await
     }
 }
@@ -95,10 +95,10 @@ struct Flaky {
 
 #[async_trait::async_trait]
 impl OwnerData for Flaky {
-    async fn usage(&self, owner: &str) -> chuck::store::Result<Usage> {
+    async fn usage(&self, owner: &str) -> cards::store::Result<Usage> {
         self.inner.usage(owner).await
     }
-    async fn purge(&self, owner: &str) -> chuck::store::Result<()> {
+    async fn purge(&self, owner: &str) -> cards::store::Result<()> {
         if self.broken.load(Ordering::SeqCst) {
             return Err(StoreError::Other("storage unavailable".into()));
         }
@@ -129,7 +129,7 @@ async fn a_failed_delete_leaves_a_deleting_account_that_can_be_finished() {
 
 #[tokio::test]
 async fn old_databases_learn_the_deleting_status() {
-    let path = std::env::temp_dir().join(format!("chuck-deleting-migrate-{}.db", std::process::id()));
+    let path = std::env::temp_dir().join(format!("cards-deleting-migrate-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let p = path.to_str().unwrap();
     {
@@ -177,7 +177,7 @@ async fn send(router: &axum::Router, method: &str, uri: &str, user: &str, body: 
     (status, String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes()).into_owned())
 }
 
-fn app(calls: Arc<AtomicUsize>, backend: &str) -> (axum::Router, Arc<dyn chuck::control::Store>) {
+fn app(calls: Arc<AtomicUsize>, backend: &str) -> (axum::Router, Arc<dyn cards::control::Store>) {
     let store = common::store(backend);
     let state = api::AppState::new(store.clone(), Arc::new(CountingAuth { calls }), Arc::new(MemBlobStore::new()))
         .with_admins(["root"])

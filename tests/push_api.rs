@@ -5,11 +5,11 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
-use chuck::admin::reminders::ReminderDispatcher;
-use chuck::auth::{Authenticator, Identity};
-use chuck::notify::{Channel, NotifyRecords};
-use chuck::{api, blob::MemBlobStore};
-use chuck_webpush::{Vapid, WebPush};
+use cards::admin::reminders::ReminderDispatcher;
+use cards::auth::{Authenticator, Identity};
+use cards::notify::{Channel, NotifyRecords};
+use cards::{api, blob::MemBlobStore};
+use cards_webpush::{Vapid, WebPush};
 use http_body_util::BodyExt;
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::SecretKey;
@@ -34,7 +34,7 @@ impl Authenticator for HeaderUser {
 
 struct Harness {
     router: axum::Router,
-    store: Arc<dyn chuck::control::Store>,
+    store: Arc<dyn cards::control::Store>,
 }
 
 /// `local`: accept http addresses on this machine, as the fake push service needs; the real channel never does.
@@ -210,14 +210,14 @@ async fn a_due_reminder_reaches_the_signed_up_browser_and_only_that_browser(back
     let r = sender.tick().await.unwrap();
     assert_eq!((r.due, r.delivered, r.moved_on), (2, 2, 2));
 
-    let bodies: Vec<Value> = received.lock().unwrap().iter().map(|m| serde_json::from_slice(&chuck_webpush::decrypt(m, &alice.secret, &alice.auth).unwrap()).unwrap()).collect();
+    let bodies: Vec<Value> = received.lock().unwrap().iter().map(|m| serde_json::from_slice(&cards_webpush::decrypt(m, &alice.secret, &alice.auth).unwrap()).unwrap()).collect();
     let texts: Vec<&str> = bodies.iter().map(|b| b["body"].as_str().unwrap()).collect();
     assert_eq!(texts, vec!["call the plumber #home", "standup"], "soonest first, and nothing of bob's");
     assert_eq!(bodies[0]["id"], once["id"]);
     assert_eq!(bodies[0]["title"], "Reminder");
     // another browser cannot read what was sent to alice's
     let eve = Browser::new();
-    assert!(chuck_webpush::decrypt(&received.lock().unwrap()[0], &eve.secret, &eve.auth).is_err());
+    assert!(cards_webpush::decrypt(&received.lock().unwrap()[0], &eve.secret, &eve.auth).is_err());
 
     // the reminders moved on: the one-off is done, the daily one is due tomorrow at the same time of day
     let (_, notes) = h.call("GET", "/api/notes", Some("alice"), None).await;

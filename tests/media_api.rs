@@ -3,7 +3,7 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::{api, auth::Authenticator, blob::FsBlobStore};
+use cards::{api, auth::Authenticator, blob::FsBlobStore};
 use http_body_util::BodyExt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,11 +23,11 @@ mod common;
 struct App {
     router: axum::Router,
     media: PathBuf,
-    admin: Arc<chuck::admin::AdminService>,
+    admin: Arc<cards::admin::AdminService>,
 }
 
 fn app(name: &str, backend: &str) -> App {
-    let media = std::env::temp_dir().join(format!("chuck-media-test-{name}-{backend}-{}", std::process::id()));
+    let media = std::env::temp_dir().join(format!("cards-media-test-{name}-{backend}-{}", std::process::id()));
     std::fs::remove_dir_all(&media).ok();
     let state = api::AppState::new(common::store(backend), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
     App { admin: state.admin.clone(), router: api::router(state), media }
@@ -152,9 +152,9 @@ async fn rejects_what_is_not_an_allowed_image(backend: &str) {
     assert_eq!(a.attach("alice", &id, jpeg(1)[..40].to_vec(), "cut.jpg").await.0, StatusCode::BAD_REQUEST);
     // a JPEG over the 20 MB image limit, and any body over the 25 MB upload limit
     let mut big_jpeg = jpeg(1);
-    big_jpeg.resize(chuck::media::MAX_IMAGE_BYTES + 4096, 0);
+    big_jpeg.resize(cards::media::MAX_IMAGE_BYTES + 4096, 0);
     assert_eq!(a.attach("alice", &id, big_jpeg, "big.jpg").await.0, StatusCode::PAYLOAD_TOO_LARGE);
-    let huge = vec![0u8; chuck::media::MAX_UPLOAD_BYTES + 4096];
+    let huge = vec![0u8; cards::media::MAX_UPLOAD_BYTES + 4096];
     assert_eq!(a.attach("alice", &id, huge, "huge.bin").await.0, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(a.attach("alice", "7ZZZZZZZZZZZZZZZZZZZZZZZZZ", jpeg(1), "x.jpg").await.0, StatusCode::NOT_FOUND);
     assert_eq!(a.files(), 0, "nothing rejected is stored");
@@ -199,7 +199,7 @@ async fn files_dedupe_per_user_and_are_cleaned_up(backend: &str) {
     let (s, _, _) = a.call("DELETE", &format!("/api/notes/{c2}"), Some("alice"), vec![], false).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     assert_eq!(a.files(), 2, "the file stays until the sweeper runs");
-    let young = a.admin.sweep_unattended(chuck::admin::SWEEP_GRACE_SECS).await.unwrap();
+    let young = a.admin.sweep_unattended(cards::admin::SWEEP_GRACE_SECS).await.unwrap();
     assert_eq!((young.removed, young.too_new), (0, 1), "a file written moments ago is not swept yet");
     assert_eq!(a.admin.sweep_unattended(0).await.unwrap().removed, 1);
     assert_eq!(a.files(), 1, "only bob's copy remains");

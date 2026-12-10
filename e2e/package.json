@@ -1,7 +1,7 @@
 {
-  "name": "chuck-e2e",
+  "name": "cards-e2e",
   "private": true,
   "type": "module",
-  "description": "Browser click-through tests for the Chuck page. Run by tests/browser.rs.",
+  "description": "Browser click-through tests for the Cards page. Run by tests/browser.rs.",
   "devDependencies": { "puppeteer-core": "^23.0.0" }
 }

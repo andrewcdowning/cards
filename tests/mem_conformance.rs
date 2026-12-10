@@ -1,9 +1,9 @@
 //! The same behaviour contract as SQLite, run against the in-memory reference backend. Every card, tag, rule and
 //! attachment case must pass here too, which shows that all of that behaviour lives in `NoteService`, not in a backend.
 
-use chuck_testkit::conformance as c;
-use chuck_testkit::mem::MemStore;
-use chuck::control::Store;
+use cards_testkit::conformance as c;
+use cards_testkit::mem::MemStore;
+use cards::control::Store;
 use std::sync::Arc;
 
 fn make() -> Arc<dyn Store> {
@@ -41,7 +41,7 @@ cases!(
 
 #[test]
 fn every_case_runs_here() {
-    let src = include_str!("../crates/chuck-testkit/src/conformance.rs");
+    let src = include_str!("../crates/cards-testkit/src/conformance.rs");
     for n in src.lines().filter_map(|l| l.strip_prefix("pub async fn ")).filter_map(|l| l.split('(').next()) {
         if matches!(n, "run_all" | "run_notes") {
             continue;
@@ -57,8 +57,8 @@ async fn run_notes_passes() {
 
 #[tokio::test]
 async fn a_unit_of_work_that_is_not_committed_changes_nothing() {
-    use chuck::records::NoteRecords;
-    let r = chuck_testkit::mem::MemRecords::new();
+    use cards::records::NoteRecords;
+    let r = cards_testkit::mem::MemRecords::new();
     {
         let mut tx = r.begin().await.unwrap();
         tx.insert_rule("me", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "a", "b", 0).await.unwrap();

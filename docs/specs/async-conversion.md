@@ -30,9 +30,9 @@ browser tests are the proof: they must pass unchanged in what they assert.
 
    Early returns with `?` roll back by dropping. A backend without interactive transactions (DynamoDB) buffers writes in the
    object and applies them as one batch in `commit`. Reads inside a transaction see its own writes (the backend's job).
-3. **No async runtime in the lower crates.** `chuck-data`, `chuck-control`, `chuck-mgmt`, `chuck-store-sqlite`, `chuck-testkit` and
-   `chuck-webpush` stay free of tokio (the guards in `tests/workspace.rs` already say so). Two small tools replace it:
-   `futures-channel` for one-shot replies, and `chuck_core::blocking::run`, which runs a blocking closure on its own thread and
+3. **No async runtime in the lower crates.** `cards-data`, `cards-control`, `cards-mgmt`, `cards-store-sqlite`, `cards-testkit` and
+   `cards-webpush` stay free of tokio (the guards in `tests/workspace.rs` already say so). Two small tools replace it:
+   `futures-channel` for one-shot replies, and `cards_core::blocking::run`, which runs a blocking closure on its own thread and
    returns a future (used for file access and for the one blocking HTTP client).
 4. **SQLite runs on one dedicated thread that owns the connection.** Each call is a closure sent to it with a one-shot reply. A
    transaction is a session: while one is open the thread serves only that session, so another request cannot slip a statement
@@ -49,26 +49,26 @@ browser tests are the proof: they must pass unchanged in what they assert.
 
 Everything below the HTTP edge changes in one step, because a trait and its implementors must agree. Inside that step:
 
-1. `chuck-core::blocking`, then the traits in `chuck-data` (`records`, `store`, `owner`, `tagmodel`, `notify`, `blob`), and
-   `chuck-control`'s `AccountRecords`.
+1. `cards-core::blocking`, then the traits in `cards-data` (`records`, `store`, `owner`, `tagmodel`, `notify`, `blob`), and
+   `cards-control`'s `AccountRecords`.
 2. The services: `NoteService`, `MediaService`, `TagModelService`, `AccountService`, `AdminService`, `ReminderDispatcher`.
 3. Backends: the SQLite thread and its implementations, the memory backend.
 4. The conformance suite: every case becomes `async` and runs on a tokio test runtime.
-5. `chuck-http` handlers (the `blocking(...)` wrappers go), `chuck-webpush`, `chuck-lambda`, and the binary.
+5. `cards-http` handlers (the `blocking(...)` wrappers go), `cards-webpush`, `cards-lambda`, and the binary.
 6. The other tests under `tests/`.
 
 ## Done when
 
 - Every storage trait is async and nothing outside a backend's own thread blocks.
 - `cargo test` passes with the same assertions, including the conformance suite on both backends and the browser tests.
-- No `spawn_blocking` remains in `chuck-http`.
+- No `spawn_blocking` remains in `cards-http`.
 - The workspace guards still say the lower crates have no async runtime.
 
 ## Risks
 
 - **A transaction held across a slow await** blocks other requests behind it (as the mutex does today). Services must not wait on
   files or the network between `begin` and `commit`; the media service already stores files first and records them after.
-- **Blocking calls** run on a bounded pool (`chuck_core::blocking`, `CHUCK_BLOCKING_THREADS`, default 32): threads start on
+- **Blocking calls** run on a bounded pool (`cards_core::blocking`, `CARDS_BLOCKING_THREADS`, default 32): threads start on
   demand, end after a minute idle, and work beyond the limit queues in order. It started as a thread per call.
 - **Size.** About 100 trait methods, seven crates and 15 test files change together, so the branch is red until the last step.
   It is built on a branch and reviewed as one PR.

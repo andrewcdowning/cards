@@ -2,13 +2,13 @@
 
 The HTTP API is described by a [Smithy](https://smithy.io) model in `smithy/model/` (protocol `restJson1`), split into
 one service per plane (see [specs/service-layer.md](specs/service-layer.md)). The server is still hand-written axum code
-in `crates/chuck-http/src/api.rs`; the model is the written contract, not a code generator.
+in `crates/cards-http/src/api.rs`; the model is the written contract, not a code generator.
 
 | Service | Plane | Who calls it | Model file | Router function | OpenAPI document |
 | --- | --- | --- | --- | --- | --- |
-| `ChuckData` | Data: cards, tags, rules, files, tag suggestions | Signed-in users | `data.smithy` | `data_routes` | `docs/openapi/chuck-data.openapi.json` |
-| `ChuckControl` | Control: the caller's own account (read, export, delete) | Signed-in users | `control.smithy` | `control_routes` | `docs/openapi/chuck-control.openapi.json` |
-| `ChuckAdmin` | Management: accounts and maintenance | Administrators | `admin.smithy` | `admin_routes` | `docs/openapi/chuck-admin.openapi.json` |
+| `CardsData` | Data: cards, tags, rules, files, tag suggestions | Signed-in users | `data.smithy` | `data_routes` | `docs/openapi/cards-data.openapi.json` |
+| `CardsControl` | Control: the caller's own account (read, export, delete) | Signed-in users | `control.smithy` | `control_routes` | `docs/openapi/cards-control.openapi.json` |
+| `CardsAdmin` | Management: accounts and maintenance | Administrators | `admin.smithy` | `admin_routes` | `docs/openapi/cards-admin.openapi.json` |
 
 `common.smithy` holds what the services share: the error bodies and the account role and status. Paths do not change
 between planes, so clients are unaffected by the split.
@@ -53,7 +53,7 @@ fault of the server that is logged and not described.
 List endpoints return objects (`{"notes": [...]}`, `{"tags": [...]}`, `{"rules": [...]}`, `{"users": [...]}`) because Smithy cannot bind a bare array to a body.
 
 - `DELETE /api/me` takes a JSON body, which Smithy flags as unusual for DELETE. The warning is suppressed on purpose.
-- `ChuckAdmin` refers to the `User` shape defined in `control.smithy` (the response of disabling an account), so its
+- `CardsAdmin` refers to the `User` shape defined in `control.smithy` (the response of disabling an account), so its
   document also contains that schema.
 
 ## Toward API Gateway and Lambda

@@ -1,6 +1,6 @@
 $version: "2"
 
-namespace chuck.api
+namespace cards.api
 
 // Shapes used by more than one service: the error bodies (always `{"error": "<message>"}`), timestamps (unix seconds)
 // and the account role and status.

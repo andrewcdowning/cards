@@ -3,13 +3,13 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::blob::MemBlobStore;
-use chuck::records::NoteRecords;
+use cards::blob::MemBlobStore;
+use cards::records::NoteRecords;
 use futures_util::FutureExt;
-use chuck::sqlite::SqliteStore;
-use chuck::store::{NoteInput, NoteStore};
-use chuck::{api, auth::Authenticator};
-use chuck_testkit::mem::{MemRecords, MemStore};
+use cards::sqlite::SqliteStore;
+use cards::store::{NoteInput, NoteStore};
+use cards::{api, auth::Authenticator};
+use cards_testkit::mem::{MemRecords, MemStore};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use tower::ServiceExt;

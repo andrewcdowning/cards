@@ -5,7 +5,7 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::{api, auth::Authenticator, blob::FsBlobStore};
+use cards::{api, auth::Authenticator, blob::FsBlobStore};
 use http_body_util::BodyExt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ struct App {
 }
 
 fn app(name: &str, backend: &str) -> App {
-    let media = std::env::temp_dir().join(format!("chuck-media-cache-test-{name}-{backend}-{}", std::process::id()));
+    let media = std::env::temp_dir().join(format!("cards-media-cache-test-{name}-{backend}-{}", std::process::id()));
     std::fs::remove_dir_all(&media).ok();
     let state = api::AppState::new(common::store(backend), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap()));
     App { router: api::router(state), media }

@@ -654,6 +654,169 @@ dependencies = [
 ]
 
 [[package]]
+name = "cards"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "aws-config",
+ "aws-sdk-sts",
+ "axum",
+ "base64 0.22.1",
+ "cards-control",
+ "cards-core",
+ "cards-data",
+ "cards-http",
+ "cards-mgmt",
+ "cards-store-dynamodb",
+ "cards-store-sqlite",
+ "cards-testkit",
+ "cards-webpush",
+ "chrono",
+ "chrono-tz",
+ "futures-util",
+ "http-body-util",
+ "p256",
+ "rand_core",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+ "tower 0.5.3",
+]
+
+[[package]]
+name = "cards-control"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cards-core",
+ "cards-data",
+]
+
+[[package]]
+name = "cards-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "futures-channel",
+ "futures-executor",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cards-data"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cards-core",
+ "futures-executor",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "cards-http"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "cards-control",
+ "cards-core",
+ "cards-data",
+ "cards-mgmt",
+ "cards-webpush",
+ "jsonwebtoken",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
+name = "cards-lambda"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "cards-control",
+ "cards-core",
+ "cards-data",
+ "cards-http",
+ "cards-testkit",
+ "lambda_http",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "cards-mgmt"
+version = "0.1.0"
+dependencies = [
+ "cards-control",
+ "cards-core",
+ "cards-data",
+ "serde",
+]
+
+[[package]]
+name = "cards-store-dynamodb"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "aws-config",
+ "aws-sdk-dynamodb",
+ "cards-control",
+ "cards-core",
+ "cards-data",
+ "futures-util",
+]
+
+[[package]]
+name = "cards-store-sqlite"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cards-control",
+ "cards-core",
+ "cards-data",
+ "futures-channel",
+ "futures-executor",
+ "rusqlite",
+]
+
+[[package]]
+name = "cards-testkit"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cards-control",
+ "cards-core",
+ "cards-data",
+ "futures-util",
+ "serde_json",
+]
+
+[[package]]
+name = "cards-webpush"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "async-trait",
+ "base64 0.22.1",
+ "cards-core",
+ "cards-data",
+ "hkdf",
+ "p256",
+ "rand_core",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "cc"
 version = "1.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -690,169 +853,6 @@ checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
 dependencies = [
  "chrono",
  "phf",
-]
-
-[[package]]
-name = "chuck"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "aws-config",
- "aws-sdk-sts",
- "axum",
- "base64 0.22.1",
- "chrono",
- "chrono-tz",
- "chuck-control",
- "chuck-core",
- "chuck-data",
- "chuck-http",
- "chuck-mgmt",
- "chuck-store-dynamodb",
- "chuck-store-sqlite",
- "chuck-testkit",
- "chuck-webpush",
- "futures-util",
- "http-body-util",
- "p256",
- "rand_core",
- "rusqlite",
- "serde_json",
- "tokio",
- "tower 0.5.3",
-]
-
-[[package]]
-name = "chuck-control"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chuck-core",
- "chuck-data",
-]
-
-[[package]]
-name = "chuck-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "chrono-tz",
- "futures-channel",
- "futures-executor",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "chuck-data"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chuck-core",
- "futures-executor",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "chuck-http"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "chuck-control",
- "chuck-core",
- "chuck-data",
- "chuck-mgmt",
- "chuck-webpush",
- "jsonwebtoken",
- "serde",
- "serde_json",
- "tokio",
- "ureq",
-]
-
-[[package]]
-name = "chuck-lambda"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "chuck-control",
- "chuck-core",
- "chuck-data",
- "chuck-http",
- "chuck-testkit",
- "lambda_http",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "chuck-mgmt"
-version = "0.1.0"
-dependencies = [
- "chuck-control",
- "chuck-core",
- "chuck-data",
- "serde",
-]
-
-[[package]]
-name = "chuck-store-dynamodb"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "aws-config",
- "aws-sdk-dynamodb",
- "chuck-control",
- "chuck-core",
- "chuck-data",
- "futures-util",
-]
-
-[[package]]
-name = "chuck-store-sqlite"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chuck-control",
- "chuck-core",
- "chuck-data",
- "futures-channel",
- "futures-executor",
- "rusqlite",
-]
-
-[[package]]
-name = "chuck-testkit"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chuck-control",
- "chuck-core",
- "chuck-data",
- "futures-util",
- "serde_json",
-]
-
-[[package]]
-name = "chuck-webpush"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "async-trait",
- "base64 0.22.1",
- "chuck-core",
- "chuck-data",
- "hkdf",
- "p256",
- "rand_core",
- "serde_json",
- "sha2",
- "ureq",
- "url",
 ]
 
 [[package]]

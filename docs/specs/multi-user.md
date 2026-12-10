@@ -4,7 +4,7 @@ Status: phase 1 built (decisions U1 and U2 taken as recommended; S2 `_` prefix c
 
 ## Goal
 
-Several people use one Chuck server. Each person's data is private to them, with one deliberate exception: tag data is pooled
+Several people use one Cards server. Each person's data is private to them, with one deliberate exception: tag data is pooled
 to improve tag suggestions for everyone, under the limits below.
 
 ## Where things stand
@@ -95,7 +95,7 @@ The personal model stays the main source. Shared data adds:
 4. **Alias hints:** when two shared tags have near-identical pairings (`#k8s` and `#kubernetes`), offer to merge spellings in
    the user's own notes. Never automatic.
 
-`chuck eval-tags` gains a `--shared` flag to measure the change. Shared signals are calibrated like everything else: if they
+`cards eval-tags` gains a `--shared` flag to measure the change. Shared signals are calibrated like everything else: if they
 do not help on a user's own notes, their weight drops.
 
 ## Decisions needed

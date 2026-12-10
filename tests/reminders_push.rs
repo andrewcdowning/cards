@@ -1,11 +1,11 @@
 //! The reminder dispatcher: who is told, when a reminder moves on, and what happens when delivery goes wrong. Uses the
 //! in-memory backend and a scripted channel, so no network is involved.
 
-use chuck::control::Store;
-use chuck::admin::reminders::{ReminderDispatcher, TickReport, RETRY_SECS};
-use chuck_data::notify::{Channel, DeliveryError, Message, NotifyRecords, Target};
-use chuck_data::store::{Note, NoteInput, NoteStore};
-use chuck_testkit::mem::MemStore;
+use cards::control::Store;
+use cards::admin::reminders::{ReminderDispatcher, TickReport, RETRY_SECS};
+use cards_data::notify::{Channel, DeliveryError, Message, NotifyRecords, Target};
+use cards_data::store::{Note, NoteInput, NoteStore};
+use cards_testkit::mem::MemStore;
 use std::sync::{Arc, Mutex};
 
 /// Answers each delivery from a script (the last answer repeats) and remembers what it was asked to send.

@@ -3,12 +3,12 @@
 use crate::tagmodel::training_docs;
 use crate::{tagging, Options, DEFAULT_BACKEND};
 
-const USAGE: &str = "usage: chuck eval-tags [--db PATH] [--owner ID]
+const USAGE: &str = "usage: cards eval-tags [--db PATH] [--owner ID]
 
 Leave-one-out evaluation of tag suggestions on your own notes: how often the hidden tag is suggested,
 precision and recall at each confidence cutoff, and whether the stated confidence matches reality.
---db defaults to $CHUCK_DB or chuck.db. --owner is only needed when the database holds several owners.
-Uses the storage backend named by $CHUCK_STORE (default sqlite).";
+--db defaults to $CARDS_DB or cards.db. --owner is only needed when the database holds several owners.
+Uses the storage backend named by $CARDS_STORE (default sqlite).";
 
 /// Returns the process exit code.
 pub async fn eval_tags(args: &[String]) -> i32 {

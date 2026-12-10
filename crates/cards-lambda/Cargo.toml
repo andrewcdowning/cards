@@ -1,0 +1,24 @@
+[package]
+name = "cards-lambda"
+version = "0.1.0"
+edition = "2021"
+description = "Spike: the data plane behind API Gateway and Lambda."
+publish = false
+
+[[bin]]
+name = "cards-lambda"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+lambda_http = { version = "0.14", default-features = false, features = ["apigw_http", "apigw_rest"] }
+cards-core = { path = "../cards-core" }
+cards-data = { path = "../cards-data" }
+cards-control = { path = "../cards-control" }
+cards-http = { path = "../cards-http" }
+cards-testkit = { path = "../cards-testkit" }
+
+[dev-dependencies]
+base64 = { workspace = true }

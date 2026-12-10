@@ -1,6 +1,6 @@
 # Tag suggestions
 
-Chuck suggests tags you already use while you type. Everything runs locally from your own notes; nothing is sent anywhere.
+Cards suggests tags you already use while you type. Everything runs locally from your own notes; nothing is sent anywhere.
 
 ## How it works
 
@@ -10,7 +10,7 @@ Chuck suggests tags you already use while you type. Everything runs locally from
 - **Model:** naive Bayes. For each tag it weighs the words of the note (stemmed, common words removed), the tags already
   written on it, and whether the tag's own name appears in the text. A tag is only suggested if at least one feature is
   informative, so a very common tag is not suggested on every note.
-- **Confidence:** raw naive Bayes scores are overconfident because words are correlated. Chuck fits the evidence and base-rate
+- **Confidence:** raw naive Bayes scores are overconfident because words are correlated. Cards fits the evidence and base-rate
   weights by leave-one-out on your own notes (each note is hidden from the model, then predicted), then maps the score to a
   probability with an isotonic (monotone step) map. A confidence of 0.8 means "about 80% of suggestions like this are right".
   Suggestions are ranked by the underlying score, and the confidence is what you see.
@@ -31,9 +31,9 @@ Clicking a chip accepts it (the tag is written into the note). The **x** on a ch
 `ln((accepted + 1) / (dismissed + 1))`, limited to between -2 and +1.5. This nudges borderline suggestions. It cannot override a
 suggestion the model is very sure about; for that, use the dismiss button on the specific suggestion, or add an auto-tag rule.
 
-## Measuring it: `chuck eval-tags`
+## Measuring it: `cards eval-tags`
 
-    chuck eval-tags [--db PATH] [--owner ID]
+    cards eval-tags [--db PATH] [--owner ID]
 
 For every note and every tag on it, the command hides the note from the model, hides that one tag, and checks whether the
 model suggests it. It prints:

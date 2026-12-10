@@ -1,16 +1,16 @@
-//! Chuck as a library. The `chuck` binary is a thin wrapper over `run`. To plug in your own authentication
+//! Cards as a library. The `cards` binary is a thin wrapper over `run`. To plug in your own authentication
 //! (or storage) without forking, depend on this crate and write your own `main`; see `examples/custom_auth.rs`.
 
 pub mod cli;
 
 // The server is a workspace of crates (see docs/specs/service-layer.md). These re-exports keep the module paths the
-// library has always had, so `chuck::store::NoteStore` and `chuck::api::router` still work.
-pub use chuck_control as control;
-pub use chuck_core::{domain, export, media, tagging, zip};
-pub use chuck_data::{notify, blob, owner, records, service, store, tagmodel};
-pub use chuck_http::{api, auth};
-pub use chuck_mgmt as admin;
-pub use chuck_store_sqlite as sqlite;
+// library has always had, so `cards::store::NoteStore` and `cards::api::router` still work.
+pub use cards_control as control;
+pub use cards_core::{domain, export, media, tagging, zip};
+pub use cards_data::{notify, blob, owner, records, service, store, tagmodel};
+pub use cards_http::{api, auth};
+pub use cards_mgmt as admin;
+pub use cards_store_sqlite as sqlite;
 
 use std::sync::Arc;
 
@@ -19,10 +19,10 @@ use std::sync::Arc;
 pub type StoreFactory = Arc<dyn Fn(&Options) -> Result<Arc<dyn control::Store>, String> + Send + Sync>;
 
 pub struct Options {
-    /// Where the data is, as the chosen backend reads it: for SQLite, the path of the database file (`CHUCK_DB`).
+    /// Where the data is, as the chosen backend reads it: for SQLite, the path of the database file (`CARDS_DB`).
     pub db: String,
     pub addr: String,
-    /// Which storage backend to open (`CHUCK_STORE`, default `sqlite`). See `with_backend` to add one.
+    /// Which storage backend to open (`CARDS_STORE`, default `sqlite`). See `with_backend` to add one.
     pub backend: String,
     pub backends: std::collections::HashMap<String, StoreFactory>,
     /// Used as the store when set, instead of opening one by name.
@@ -31,37 +31,37 @@ pub struct Options {
     pub blobs: Option<Arc<dyn blob::BlobStore>>,
     /// Folder for attachments; defaults to `<database name>-media` beside the database.
     pub media_dir: Option<String>,
-    /// Administrators: owner ids allowed to manage accounts (`CHUCK_ADMINS`, comma separated). In local mode the one
+    /// Administrators: owner ids allowed to manage accounts (`CARDS_ADMINS`, comma separated). In local mode the one
     /// local user is always an administrator.
     pub admins: Vec<String>,
-    /// How long a signed-in account is reused before its record is read again (`CHUCK_ACCOUNT_CACHE_SECS`, default 30).
+    /// How long a signed-in account is reused before its record is read again (`CARDS_ACCOUNT_CACHE_SECS`, default 30).
     /// Disabling an account takes effect at once in this process and within this time anywhere else.
     pub account_cache: std::time::Duration,
-    /// How often unused files are deleted (`CHUCK_SWEEP_MINUTES`, default 10; 0 turns the scheduled sweep off).
+    /// How often unused files are deleted (`CARDS_SWEEP_MINUTES`, default 10; 0 turns the scheduled sweep off).
     pub sweep_interval: Option<std::time::Duration>,
     pub providers: auth::Providers,
-    /// Browser push alerts for reminders (`CHUCK_PUSH`, default on; `0` turns it off). The signing key is made on first use and
+    /// Browser push alerts for reminders (`CARDS_PUSH`, default on; `0` turns it off). The signing key is made on first use and
     /// kept in the database.
     pub push: bool,
-    /// Who push services should contact about this server: a `mailto:` or `https:` address (`CHUCK_PUSH_SUBJECT`).
+    /// Who push services should contact about this server: a `mailto:` or `https:` address (`CARDS_PUSH_SUBJECT`).
     pub push_subject: String,
-    /// How often due reminders are sent (`CHUCK_PUSH_SECONDS`, default 30; 0 turns the sender off).
+    /// How often due reminders are sent (`CARDS_PUSH_SECONDS`, default 30; 0 turns the sender off).
     pub push_interval: Option<std::time::Duration>,
     /// Extra ways of telling people about reminders, beside browser push. See `with_channel`.
     pub channels: Vec<Arc<dyn notify::Channel>>,
-    /// Most threads for blocking work: file reads and writes, address checks, push deliveries (`CHUCK_BLOCKING_THREADS`,
+    /// Most threads for blocking work: file reads and writes, address checks, push deliveries (`CARDS_BLOCKING_THREADS`,
     /// default 32). Work beyond that waits its turn.
     pub blocking_threads: usize,
 }
 
 impl Options {
-    /// `CHUCK_DB` (default `chuck.db`), `CHUCK_ADDR` (default `127.0.0.1:3000`), `CHUCK_MEDIA_DIR` (default: a
+    /// `CARDS_DB` (default `cards.db`), `CARDS_ADDR` (default `127.0.0.1:3000`), `CARDS_MEDIA_DIR` (default: a
     /// `<database name>-media` folder beside the database).
     pub fn from_env() -> Self {
         Self {
-            db: std::env::var("CHUCK_DB").unwrap_or_else(|_| "chuck.db".into()),
-            addr: std::env::var("CHUCK_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into()),
-            backend: std::env::var("CHUCK_STORE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_BACKEND.into()),
+            db: std::env::var("CARDS_DB").unwrap_or_else(|_| "cards.db".into()),
+            addr: std::env::var("CARDS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into()),
+            backend: std::env::var("CARDS_STORE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_BACKEND.into()),
             backends: std::collections::HashMap::from([
                 (
                     DEFAULT_BACKEND.to_string(),
@@ -71,32 +71,32 @@ impl Options {
                 ),
                 (
                     "dynamodb".to_string(),
-                    // reads CHUCK_DYNAMODB_TABLE and the usual AWS settings; see docs/specs/dynamodb.md
+                    // reads CARDS_DYNAMODB_TABLE and the usual AWS settings; see docs/specs/dynamodb.md
                     Arc::new(|_: &Options| -> Result<Arc<dyn control::Store>, String> {
-                        Ok(Arc::new(chuck_store_dynamodb::DynamoStore::new(chuck_store_dynamodb::DynamoConfig::from_env()?)))
+                        Ok(Arc::new(cards_store_dynamodb::DynamoStore::new(cards_store_dynamodb::DynamoConfig::from_env()?)))
                     }) as StoreFactory,
                 ),
             ]),
             store: None,
             blobs: None,
-            media_dir: std::env::var("CHUCK_MEDIA_DIR").ok().filter(|v| !v.is_empty()),
-            admins: std::env::var("CHUCK_ADMINS").unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
-            account_cache: std::env::var("CHUCK_ACCOUNT_CACHE_SECS").ok().and_then(|v| v.trim().parse().ok()).map(std::time::Duration::from_secs).unwrap_or(control::DEFAULT_ACCOUNT_CACHE),
-            sweep_interval: match std::env::var("CHUCK_SWEEP_MINUTES").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            media_dir: std::env::var("CARDS_MEDIA_DIR").ok().filter(|v| !v.is_empty()),
+            admins: std::env::var("CARDS_ADMINS").unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+            account_cache: std::env::var("CARDS_ACCOUNT_CACHE_SECS").ok().and_then(|v| v.trim().parse().ok()).map(std::time::Duration::from_secs).unwrap_or(control::DEFAULT_ACCOUNT_CACHE),
+            sweep_interval: match std::env::var("CARDS_SWEEP_MINUTES").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 Some(0) => None,
                 Some(m) => Some(std::time::Duration::from_secs(m * 60)),
                 None => Some(std::time::Duration::from_secs(600)),
             },
             providers: auth::Providers::default(),
-            push: std::env::var("CHUCK_PUSH").map(|v| !matches!(v.trim(), "0" | "off" | "false")).unwrap_or(true),
-            push_subject: std::env::var("CHUCK_PUSH_SUBJECT").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "mailto:chuck-admin@localhost".into()),
-            push_interval: match std::env::var("CHUCK_PUSH_SECONDS").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            push: std::env::var("CARDS_PUSH").map(|v| !matches!(v.trim(), "0" | "off" | "false")).unwrap_or(true),
+            push_subject: std::env::var("CARDS_PUSH_SUBJECT").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "mailto:cards-admin@localhost".into()),
+            push_interval: match std::env::var("CARDS_PUSH_SECONDS").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 Some(0) => None,
                 Some(s) => Some(std::time::Duration::from_secs(s)),
                 None => Some(std::time::Duration::from_secs(30)),
             },
             channels: Vec::new(),
-            blocking_threads: std::env::var("CHUCK_BLOCKING_THREADS").ok().and_then(|v| v.trim().parse().ok()).filter(|n: &usize| *n > 0).unwrap_or(chuck_core::blocking::DEFAULT_THREADS),
+            blocking_threads: std::env::var("CARDS_BLOCKING_THREADS").ok().and_then(|v| v.trim().parse().ok()).filter(|n: &usize| *n > 0).unwrap_or(cards_core::blocking::DEFAULT_THREADS),
         }
     }
 
@@ -107,7 +107,7 @@ impl Options {
         self
     }
 
-    /// Makes `CHUCK_AUTH=<name>` select this provider. `build` runs at startup and should read its own settings
+    /// Makes `CARDS_AUTH=<name>` select this provider. `build` runs at startup and should read its own settings
     /// and return a clear error for bad configuration.
     pub fn with_provider<F>(mut self, name: &str, build: F) -> Self
     where
@@ -122,7 +122,7 @@ impl Options {
         self
     }
 
-    /// Makes `CHUCK_STORE=<name>` select a storage backend. `open` runs at start-up and should read its own settings and
+    /// Makes `CARDS_STORE=<name>` select a storage backend. `open` runs at start-up and should read its own settings and
     /// return a clear error for bad configuration. Implement `control::Store` for your database (docs/BACKENDS.md).
     pub fn with_backend<F>(mut self, name: &str, open: F) -> Self
     where
@@ -142,7 +142,7 @@ impl Options {
             None => {
                 let mut known: Vec<&str> = self.backends.keys().map(String::as_str).collect();
                 known.sort();
-                Err(format!("unknown storage backend `{}` (CHUCK_STORE); available: {}", self.backend, known.join(", ")))
+                Err(format!("unknown storage backend `{}` (CARDS_STORE); available: {}", self.backend, known.join(", ")))
             }
         }
     }
@@ -158,12 +158,12 @@ impl Options {
     }
 }
 
-/// The backend used when `CHUCK_STORE` is not set.
+/// The backend used when `CARDS_STORE` is not set.
 pub const DEFAULT_BACKEND: &str = "sqlite";
 
 pub async fn run(opts: Options) -> Result<(), String> {
-    if !chuck_core::blocking::configure(opts.blocking_threads) {
-        eprintln!("note: the blocking pool was already in use; CHUCK_BLOCKING_THREADS={} is ignored", opts.blocking_threads);
+    if !cards_core::blocking::configure(opts.blocking_threads) {
+        eprintln!("note: the blocking pool was already in use; CARDS_BLOCKING_THREADS={} is ignored", opts.blocking_threads);
     }
     let store = opts.open_store()?;
     let blobs: Arc<dyn blob::BlobStore> = match opts.blobs {
@@ -179,10 +179,10 @@ pub async fn run(opts: Options) -> Result<(), String> {
     let addr = opts.addr;
     let loopback = addr.parse::<std::net::SocketAddr>().map(|a| a.ip().is_loopback()).unwrap_or(false);
     if cfg.is_local_only && !loopback {
-        if std::env::var("CHUCK_ALLOW_INSECURE").as_deref() == Ok("1") {
-            eprintln!("WARNING: serving without authentication on {addr} (CHUCK_ALLOW_INSECURE=1)");
+        if std::env::var("CARDS_ALLOW_INSECURE").as_deref() == Ok("1") {
+            eprintln!("WARNING: serving without authentication on {addr} (CARDS_ALLOW_INSECURE=1)");
         } else {
-            return Err(format!("refusing to listen on {addr} without authentication: set CHUCK_AUTH or CHUCK_ALLOW_INSECURE=1"));
+            return Err(format!("refusing to listen on {addr} without authentication: set CARDS_AUTH or CARDS_ALLOW_INSECURE=1"));
         }
     }
 
@@ -191,15 +191,15 @@ pub async fn run(opts: Options) -> Result<(), String> {
         admins.insert("local".into());
     }
     if admins.is_empty() {
-        eprintln!("note: no administrators configured (CHUCK_ADMINS); nobody can manage accounts");
+        eprintln!("note: no administrators configured (CARDS_ADMINS); nobody can manage accounts");
     }
     let records: Arc<dyn notify::NotifyRecords> = store.clone();
     let mut state = api::AppState::new(store, cfg.auth, blobs).with_admins(admins).with_account_cache(opts.account_cache);
     let mut channels = opts.channels;
     if opts.push {
         let subject = opts.push_subject;
-        let key = records.setting_or_init("webpush_vapid_key", chuck_webpush::Vapid::generate(&subject).private_key()).await.map_err(|e| format!("push key: {e:?}"))?;
-        let push = Arc::new(chuck_webpush::WebPush::new(chuck_webpush::Vapid::from_private_key(&key, &subject).map_err(|e| format!("push key: {e}"))?));
+        let key = records.setting_or_init("webpush_vapid_key", cards_webpush::Vapid::generate(&subject).private_key()).await.map_err(|e| format!("push key: {e:?}"))?;
+        let push = Arc::new(cards_webpush::WebPush::new(cards_webpush::Vapid::from_private_key(&key, &subject).map_err(|e| format!("push key: {e}"))?));
         state = state.with_webpush(push.clone());
         channels.push(push);
     }
@@ -211,7 +211,7 @@ pub async fn run(opts: Options) -> Result<(), String> {
     }
     let app = api::router(state);
     let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| format!("bind {addr}: {e}"))?;
-    println!("chuck listening on http://{addr} (auth: {})", cfg.names.join(","));
+    println!("cards listening on http://{addr} (auth: {})", cfg.names.join(","));
     axum::serve(listener, app).await.map_err(|e| e.to_string())
 }
 

@@ -7,31 +7,31 @@ use std::collections::BTreeSet;
 
 /// crate -> the workspace crates it may depend on
 const ALLOWED: &[(&str, &[&str])] = &[
-    ("chuck-core", &[]),
-    ("chuck-data", &["chuck-core"]),
-    ("chuck-control", &["chuck-core", "chuck-data"]),
-    ("chuck-mgmt", &["chuck-core", "chuck-data", "chuck-control"]),
-    ("chuck-store-sqlite", &["chuck-core", "chuck-data", "chuck-control"]),
-    ("chuck-store-dynamodb", &["chuck-core", "chuck-data", "chuck-control"]),
-    ("chuck-testkit", &["chuck-core", "chuck-data", "chuck-control"]),
-    ("chuck-webpush", &["chuck-core", "chuck-data"]),
-    ("chuck-lambda", &["chuck-core", "chuck-data", "chuck-control", "chuck-http", "chuck-testkit"]),
-    ("chuck-http", &["chuck-core", "chuck-data", "chuck-control", "chuck-mgmt", "chuck-webpush"]),
+    ("cards-core", &[]),
+    ("cards-data", &["cards-core"]),
+    ("cards-control", &["cards-core", "cards-data"]),
+    ("cards-mgmt", &["cards-core", "cards-data", "cards-control"]),
+    ("cards-store-sqlite", &["cards-core", "cards-data", "cards-control"]),
+    ("cards-store-dynamodb", &["cards-core", "cards-data", "cards-control"]),
+    ("cards-testkit", &["cards-core", "cards-data", "cards-control"]),
+    ("cards-webpush", &["cards-core", "cards-data"]),
+    ("cards-lambda", &["cards-core", "cards-data", "cards-control", "cards-http", "cards-testkit"]),
+    ("cards-http", &["cards-core", "cards-data", "cards-control", "cards-mgmt", "cards-webpush"]),
 ];
 
 /// external crates a workspace crate must not use
 const FORBIDDEN: &[(&str, &[&str])] = &[
-    ("chuck-core", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
-    ("chuck-data", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
-    ("chuck-control", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
-    ("chuck-mgmt", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
-    ("chuck-store-sqlite", &["axum", "tokio", "ureq", "jsonwebtoken"]),
+    ("cards-core", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
+    ("cards-data", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
+    ("cards-control", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
+    ("cards-mgmt", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken", "sha2"]),
+    ("cards-store-sqlite", &["axum", "tokio", "ureq", "jsonwebtoken"]),
     // the AWS SDK brings its own runtime pieces; the crate itself names none
-    ("chuck-store-dynamodb", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
-    ("chuck-testkit", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
-    ("chuck-webpush", &["rusqlite", "axum", "tokio", "jsonwebtoken"]),
-    ("chuck-lambda", &["rusqlite"]),
-    ("chuck-http", &["rusqlite"]),
+    ("cards-store-dynamodb", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
+    ("cards-testkit", &["rusqlite", "axum", "tokio", "ureq", "jsonwebtoken"]),
+    ("cards-webpush", &["rusqlite", "axum", "tokio", "jsonwebtoken"]),
+    ("cards-lambda", &["rusqlite"]),
+    ("cards-http", &["rusqlite"]),
 ];
 
 /// The names in a crate's `[dependencies]` table.
@@ -59,7 +59,7 @@ fn manifest(name: &str) -> String {
 fn crates_depend_on_each_other_only_as_planned() {
     for (name, allowed) in ALLOWED {
         let deps = dependencies(&manifest(name));
-        let workspace: BTreeSet<String> = deps.iter().filter(|d| d.starts_with("chuck-")).cloned().collect();
+        let workspace: BTreeSet<String> = deps.iter().filter(|d| d.starts_with("cards-")).cloned().collect();
         let expect: BTreeSet<String> = allowed.iter().map(|s| s.to_string()).collect();
         assert_eq!(workspace, expect, "{name} depends on the wrong workspace crates");
     }
@@ -101,18 +101,18 @@ fn storage_keys_stay_in_the_data_plane() {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
     let mut files = Vec::new();
-    for c in ["chuck-core", "chuck-http"] {
+    for c in ["cards-core", "cards-http"] {
         sources(&root.join(c).join("src"), &mut files);
     }
     assert!(files.len() >= 10, "found only {} source files", files.len());
     for (path, text) in files {
         for banned in ["blob_key", "thumb_key", "BlobRef", "key_for(", "sha256_hex", "blobs.put(", "blobs.get(", "blobs.delete("] {
-            assert!(!text.contains(banned), "{path} must not use `{banned}`: storage keys and file access belong to chuck-data");
+            assert!(!text.contains(banned), "{path} must not use `{banned}`: storage keys and file access belong to cards-data");
         }
     }
 }
 
-/// A panicking request must not poison a lock for everyone after it: locks are taken with `chuck_core::sync::lock`, which
+/// A panicking request must not poison a lock for everyone after it: locks are taken with `cards_core::sync::lock`, which
 /// recovers them, never with `lock().unwrap()`.
 #[test]
 fn locks_are_taken_with_the_recovering_helper() {
@@ -131,7 +131,7 @@ fn locks_are_taken_with_the_recovering_helper() {
     for d in ["crates", "src"] {
         scan(&root.join(d), &mut bad);
     }
-    assert!(bad.is_empty(), "use chuck_core::sync::lock instead of lock().unwrap() in: {bad:?}");
+    assert!(bad.is_empty(), "use cards_core::sync::lock instead of lock().unwrap() in: {bad:?}");
 }
 
 /// Which database is used is decided in one place. Nothing but the SQLite crate may name SQLite's library or store, except the
@@ -148,7 +148,7 @@ fn only_the_sqlite_crate_knows_sqlite() {
                 }
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let text = std::fs::read_to_string(&p).unwrap();
-                for banned in ["use rusqlite", "rusqlite::", "SqliteStore", "chuck_store_sqlite"] {
+                for banned in ["use rusqlite", "rusqlite::", "SqliteStore", "cards_store_sqlite"] {
                     if text.contains(banned) {
                         hits.push(format!("{} ({banned})", p.display()));
                     }
@@ -158,13 +158,13 @@ fn only_the_sqlite_crate_knows_sqlite() {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut hits = Vec::new();
-    scan(&root.join("crates"), "chuck-store-sqlite", &mut hits);
+    scan(&root.join("crates"), "cards-store-sqlite", &mut hits);
     assert!(hits.is_empty(), "these must reach SQLite only through the storage traits: {hits:?}");
 
     // the top-level package: only src/lib.rs, and only to register the built-in backend
     for f in ["main.rs", "cli.rs"] {
         let text = std::fs::read_to_string(root.join("src").join(f)).unwrap();
-        assert!(!text.contains("SqliteStore") && !text.contains("chuck_store_sqlite"), "src/{f} must open the store through Options::open_store");
+        assert!(!text.contains("SqliteStore") && !text.contains("cards_store_sqlite"), "src/{f} must open the store through Options::open_store");
     }
     let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
     assert_eq!(lib.matches("SqliteStore").count(), 1, "src/lib.rs names SqliteStore once, to register the built-in backend");

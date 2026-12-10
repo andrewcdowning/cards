@@ -1,6 +1,6 @@
 # Lambda spike: the data plane behind API Gateway
 
-Status: spike, built and tested in `crates/chuck-lambda`. It uses the in-memory backend, so it is a proof of the host, not a
+Status: spike, built and tested in `crates/cards-lambda`. It uses the in-memory backend, so it is a proof of the host, not a
 deployable service. Nothing in the shared crates changed for it.
 
 ## The question
@@ -10,7 +10,7 @@ server does not?
 
 ## The answer
 
-Yes, unchanged. `chuck_http::api::router_for(state, &[Plane::Data])` is served by `lambda_http` as it is. The crate adds two
+Yes, unchanged. `cards_http::api::router_for(state, &[Plane::Data])` is served by `lambda_http` as it is. The crate adds two
 things of its own:
 
 - **Identity from the gateway.** API Gateway authenticates the caller (JWT authorizer, Lambda authorizer or Cognito) and puts
@@ -18,12 +18,12 @@ things of its own:
   display name into a header that `GatewayIdentity` reads, and first removes any copy the client sent, so a client cannot choose
   its identity. The shared `Authenticator` trait did not need to change.
 - **The stage name.** An HTTP API with a named stage (not `$default`) passes paths that start with the stage; the router is also
-  served under that prefix when `CHUCK_STAGE` is set. A REST API passes paths without the stage, and
+  served under that prefix when `CARDS_STAGE` is set. A REST API passes paths without the stage, and
   `AWS_LAMBDA_HTTP_IGNORE_STAGE_IN_PATH=true` stops the runtime adding it back (it is set in `main`). Both cases are tested.
 
 ## What was checked
 
-`crates/chuck-lambda/tests/gateway.rs` feeds real API Gateway events (HTTP API v2 and REST API v1, as JSON) through the same
+`crates/cards-lambda/tests/gateway.rs` feeds real API Gateway events (HTTP API v2 and REST API v1, as JSON) through the same
 adapter the Lambda runtime uses, into the same router, and reads the reply as the JSON API Gateway would get. 11 tests:
 write and read through a JWT authorizer; query strings and cursors in both event formats; one person never sees another's cards;
 requests without an authorizer are refused; a forged identity header is ignored; Lambda-authorizer and REST styles name the same
@@ -50,7 +50,7 @@ Each of these is a finding, not a fix. Nothing was changed for them.
 
 ## What stays the same for the local server
 
-The shared crates were not touched; `chuck-lambda` is a new leaf that nothing depends on. `tests/workspace.rs` lists it with
+The shared crates were not touched; `cards-lambda` is a new leaf that nothing depends on. `tests/workspace.rs` lists it with
 the crates it may use (core, data, control, http and, for the spike only, testkit) and forbids SQLite there. The full suite,
 including the conformance cases on both backends and the browser tests, passes unchanged.
 

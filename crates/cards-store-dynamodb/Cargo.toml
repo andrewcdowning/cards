@@ -1,0 +1,16 @@
+[package]
+name = "cards-store-dynamodb"
+version = "0.1.0"
+edition = "2021"
+description = "DynamoDB storage backend for Cards."
+publish = false
+rust-version = "1.88"
+
+[dependencies]
+cards-core = { path = "../cards-core" }
+cards-data = { path = "../cards-data" }
+cards-control = { path = "../cards-control" }
+async-trait = { workspace = true }
+futures-util = "0.3"
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-dynamodb = "1"

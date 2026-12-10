@@ -1,6 +1,6 @@
 $version: "2"
 
-namespace chuck.api
+namespace cards.api
 
 use aws.protocols#restJson1
 
@@ -8,7 +8,7 @@ use aws.protocols#restJson1
 /// Deleting is a command: the account is marked `deleting` (refused everywhere), its data is erased, then the account is
 /// removed.
 @restJson1
-service ChuckControl {
+service CardsControl {
     version: "2025-01-01"
     operations: [
         GetMe

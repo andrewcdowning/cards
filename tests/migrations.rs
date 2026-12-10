@@ -1,12 +1,12 @@
 //! Numbered schema migrations: versions are recorded, a failed step changes nothing, and a database from a newer
 //! program is refused.
 
-use chuck::sqlite::{run_migrations, MigrationStep, SqliteStore, MIGRATIONS};
-use chuck::store::{NoteInput, NoteStore, Result, StoreError};
+use cards::sqlite::{run_migrations, MigrationStep, SqliteStore, MIGRATIONS};
+use cards::store::{NoteInput, NoteStore, Result, StoreError};
 use rusqlite::Connection;
 
 fn temp_db(name: &str) -> String {
-    let p = std::env::temp_dir().join(format!("chuck-mig-{name}-{}.db", std::process::id()));
+    let p = std::env::temp_dir().join(format!("cards-mig-{name}-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&p);
     p.to_str().unwrap().to_string()
 }
@@ -42,7 +42,7 @@ async fn an_unversioned_database_keeps_its_data_and_gets_a_version() {
     let s = SqliteStore::open(&p).unwrap();
     let cards = s.list("me", &Default::default()).await.unwrap();
     assert_eq!((cards[0].body.as_str(), cards[0].tags.clone()), ("kept #tag", vec!["tag".to_string()]));
-    assert_eq!(s.list("me", &chuck::store::NoteQuery { q: Some("kept".into()), ..Default::default() }).await.unwrap().len(), 1, "search still finds it");
+    assert_eq!(s.list("me", &cards::store::NoteQuery { q: Some("kept".into()), ..Default::default() }).await.unwrap().len(), 1, "search still finds it");
     drop(s);
     assert_eq!(version(&p), MIGRATIONS.len() as i64);
     let _ = std::fs::remove_file(&p);
@@ -54,7 +54,7 @@ async fn a_database_from_a_newer_program_is_refused_and_left_alone() {
     SqliteStore::open(&p).unwrap();
     Connection::open(&p).unwrap().execute_batch("PRAGMA user_version=99;").unwrap();
     let err = SqliteStore::open(&p).err().expect("must refuse");
-    assert!(format!("{err:?}").contains("newer chuck"), "{err:?}");
+    assert!(format!("{err:?}").contains("newer cards"), "{err:?}");
     assert_eq!(version(&p), 99, "nothing was changed");
     let _ = std::fs::remove_file(&p);
 }
@@ -127,7 +127,7 @@ async fn positions_become_text_and_every_board_keeps_its_order() {
     };
 
     let s = SqliteStore::open(&p).unwrap();
-    let cards = async |owner: &str| s.list(owner, &chuck::store::NoteQuery { limit: Some(200), ..Default::default() }).await.unwrap();
+    let cards = async |owner: &str| s.list(owner, &cards::store::NoteQuery { limit: Some(200), ..Default::default() }).await.unwrap();
     let bodies = async |owner: &str| cards(owner).await.into_iter().map(|n| n.body).collect::<Vec<_>>();
     assert_eq!(bodies("me").await, before, "the board is exactly as it was");
     assert_eq!(bodies("big").await, big_before);
@@ -183,19 +183,19 @@ async fn ids_become_text_and_everything_attached_to_a_card_follows() {
     let ann = list("ann").await;
     assert_eq!(ann.len(), 2);
     for n in list("ann").await.iter().chain(list("bob").await.iter()) {
-        assert!(chuck::domain::id::is_valid(&n.id), "{}", n.id);
+        assert!(cards::domain::id::is_valid(&n.id), "{}", n.id);
     }
     let first = ann.iter().find(|n| n.body.starts_with("first")).unwrap();
     let second = ann.iter().find(|n| n.body.starts_with("second")).unwrap();
     assert!(first.id < second.id, "ids sort in creation order (ties by old id)");
     assert_eq!(first.tags, vec!["aws"]);
     assert_eq!(first.attachments.iter().map(|a| (a.name.clone().unwrap(), a.has_thumb, a.note_id == first.id)).collect::<Vec<_>>(), vec![("a.png".to_string(), true, true), ("b.png".to_string(), false, true)]);
-    assert!(first.attachments.iter().all(|a| chuck::domain::id::is_valid(&a.id)));
+    assert!(first.attachments.iter().all(|a| cards::domain::id::is_valid(&a.id)));
     assert_eq!(s.rules("ann").await.unwrap().iter().map(|r| r.pattern.as_str()).collect::<Vec<_>>(), vec!["lambda", "milk"], "rules keep their order");
-    assert!(s.rules("ann").await.unwrap().iter().all(|r| chuck::domain::id::is_valid(&r.id)));
+    assert!(s.rules("ann").await.unwrap().iter().all(|r| cards::domain::id::is_valid(&r.id)));
 
     // search finds the cards through the rebuilt index, and only the owner's
-    let found = async |o: &str, q: &str| s.list(o, &chuck::store::NoteQuery { q: Some(q.into()), ..Default::default() }).await.unwrap().len();
+    let found = async |o: &str, q: &str| s.list(o, &cards::store::NoteQuery { q: Some(q.into()), ..Default::default() }).await.unwrap().len();
     assert_eq!((found("ann", "lambda").await, found("ann", "private").await, found("bob", "private").await), (1, 0, 1));
     // new work uses the new tables: ids, search, tags, deleting with cascades
     let c3 = s.create("ann", &NoteInput { body: "third card #aws".into(), ..Default::default() }).await.unwrap();

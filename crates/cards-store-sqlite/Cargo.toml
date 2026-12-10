@@ -1,0 +1,17 @@
+[package]
+name = "cards-store-sqlite"
+version = "0.1.0"
+edition = "2021"
+description = "SQLite storage backend for Cards."
+publish = false
+
+[dependencies]
+rusqlite = { workspace = true }
+cards-core = { path = "../cards-core" }
+cards-data = { path = "../cards-data" }
+cards-control = { path = "../cards-control" }
+async-trait = { workspace = true }
+futures-channel = "0.3"
+
+[dev-dependencies]
+futures-executor = "0.3"
