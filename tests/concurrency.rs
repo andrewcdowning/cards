@@ -2,9 +2,9 @@
 //! the memory backend holds a lock), so this checks that they queue up and all complete: nothing deadlocks, nothing is lost,
 //! and a task cancelled while it holds an open unit of work releases the backend and leaves nothing behind.
 
-use chuck::records::NoteRecords;
-use chuck::control::Store;
-use chuck::store::NoteInput;
+use cards::records::NoteRecords;
+use cards::control::Store;
+use cards::store::NoteInput;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,8 +42,8 @@ async fn a_crowd_of_requests_all_complete_and_nothing_is_lost(backend: &str) {
 /// The real case: a task is cancelled while its transaction is open. Uses the record traits directly, since only they expose
 /// an open transaction.
 async fn cancelling_a_task_with_an_open_transaction_releases_the_backend(backend: &str) {
-    use chuck::sqlite::SqliteStore;
-    use chuck_testkit::mem::MemRecords;
+    use cards::sqlite::SqliteStore;
+    use cards_testkit::mem::MemRecords;
     async fn scenario<R: NoteRecords>(r: Arc<R>) {
         let held = r.clone();
         let task = tokio::spawn(async move {

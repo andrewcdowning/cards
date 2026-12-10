@@ -1,14 +1,14 @@
-//! The Smithy model in smithy/model is the written contract of the HTTP API, one service per plane (`ChuckData`,
-//! `ChuckControl`, `ChuckAdmin`). This test keeps it honest without needing the Smithy tools: for each service, the
+//! The Smithy model in smithy/model is the written contract of the HTTP API, one service per plane (`CardsData`,
+//! `CardsControl`, `CardsAdmin`). This test keeps it honest without needing the Smithy tools: for each service, the
 //! operations in the model must be exactly the routes of the matching router function in `src/api.rs`, with the same
 //! HTTP methods. It also checks that every operation belongs to exactly one service, and that a router built for some
 //! planes serves only those. (Shapes and status codes are not checked here.)
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::api::{self, Plane};
-use chuck::auth::Authenticator;
-use chuck::{blob::FsBlobStore, sqlite::SqliteStore};
+use cards::api::{self, Plane};
+use cards::auth::Authenticator;
+use cards::{blob::FsBlobStore, sqlite::SqliteStore};
 use http_body_util::BodyExt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -29,7 +29,7 @@ const MODEL_FILES: [&str; 4] = [
 ];
 
 /// service name -> router function in src/api.rs
-const PLANES: [(&str, &str); 3] = [("ChuckData", "data_routes"), ("ChuckControl", "control_routes"), ("ChuckAdmin", "admin_routes")];
+const PLANES: [(&str, &str); 3] = [("CardsData", "data_routes"), ("CardsControl", "control_routes"), ("CardsAdmin", "admin_routes")];
 
 #[derive(Default)]
 struct Model {
@@ -72,7 +72,7 @@ fn parse_model() -> Model {
 
 /// The `.route("...")` paths inside one function of src/api.rs.
 fn routes_in(fn_name: &str) -> BTreeSet<String> {
-    let src = include_str!("../crates/chuck-http/src/api.rs");
+    let src = include_str!("../crates/cards-http/src/api.rs");
     let start = src.find(&format!("pub fn {fn_name}(")).unwrap_or_else(|| panic!("src/api.rs has no {fn_name}"));
     let body = &src[start..];
     let end = body.find("\n}\n").expect("end of function");
@@ -121,7 +121,7 @@ fn every_service_matches_its_router_function() {
 
 #[tokio::test]
 async fn methods_match_the_model() {
-    let media = std::env::temp_dir().join(format!("chuck-contract-{}", std::process::id()));
+    let media = std::env::temp_dir().join(format!("cards-contract-{}", std::process::id()));
     let router = api::router(state(&media));
     let m = parse_model();
     let mut by_path: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -143,7 +143,7 @@ async fn methods_match_the_model() {
 
 #[tokio::test]
 async fn a_router_for_some_planes_serves_only_those() {
-    let media = std::env::temp_dir().join(format!("chuck-contract-planes-{}", std::process::id()));
+    let media = std::env::temp_dir().join(format!("cards-contract-planes-{}", std::process::id()));
     let (data, control, admin) = ("/api/notes", "/api/me", "/api/admin/users");
     let cases = [(Plane::Data, [true, false, false]), (Plane::Control, [false, true, false]), (Plane::Admin, [false, false, true])];
     for (plane, serves) in cases {

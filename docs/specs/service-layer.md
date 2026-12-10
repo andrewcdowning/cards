@@ -44,7 +44,7 @@ Non-goals: new features, a UI rewrite, quotas or shared tag data (they land late
 | Control | `/api/me`, `/api/me/export`, `DELETE /api/me` |
 | Management | `/api/admin/users`, `/api/admin/users/status`, `/api/admin/users/delete` |
 
-The Smithy model becomes three services (`ChuckData`, `ChuckControl`, `ChuckAdmin`) in one namespace, each producing its
+The Smithy model becomes three services (`CardsData`, `CardsControl`, `CardsAdmin`) in one namespace, each producing its
 own OpenAPI document. `tests/contract.rs` then checks each service against the router that serves it.
 
 ## Principal: how the planes meet on a request
@@ -121,32 +121,32 @@ Target layout (a Cargo workspace), reached in the last phase:
 
 | Crate | Contents | Depends on |
 | --- | --- | --- |
-| `chuck-core` | Types, ids, errors, pure functions (card kind, tag extraction, rule matching, ordering keys, tag model maths) | none |
-| `chuck-data` | Data-plane services and store traits | core |
-| `chuck-control` | Account service and store trait | core, data (the `purge` and `usage` interface only) |
-| `chuck-mgmt` | Admin service, maintenance, CLI | core, control, data |
-| `chuck-store-sqlite` | Implements all store traits | core, data, control |
-| `chuck-http` | Router, auth middleware, `Principal` resolution; axum host | all services |
-| `chuck-lambda` (later) | Lambda handlers per plane, authorizer | services, a cloud store crate |
+| `cards-core` | Types, ids, errors, pure functions (card kind, tag extraction, rule matching, ordering keys, tag model maths) | none |
+| `cards-data` | Data-plane services and store traits | core |
+| `cards-control` | Account service and store trait | core, data (the `purge` and `usage` interface only) |
+| `cards-mgmt` | Admin service, maintenance, CLI | core, control, data |
+| `cards-store-sqlite` | Implements all store traits | core, data, control |
+| `cards-http` | Router, auth middleware, `Principal` resolution; axum host | all services |
+| `cards-lambda` (later) | Lambda handlers per plane, authorizer | services, a cloud store crate |
 
 ### As built
 
 The workspace follows the table, with these differences:
 
-- `chuck-mgmt` holds the admin service and the sweeper but not the command-line tool. `eval-tags` opens a concrete backend
-  (SQLite), so it stays in the top-level `chuck` package, which is also the binary.
-- `chuck-testkit` is new: the conformance suite and the in-memory backend. It is used by tests only.
-- Files go through `chuck_data::media::MediaService`, which checks an upload, keeps its bytes in the `BlobStore`, records the
+- `cards-mgmt` holds the admin service and the sweeper but not the command-line tool. `eval-tags` opens a concrete backend
+  (SQLite), so it stays in the top-level `cards` package, which is also the binary.
+- `cards-testkit` is new: the conformance suite and the in-memory backend. It is used by tests only.
+- Files go through `cards_data::media::MediaService`, which checks an upload, keeps its bytes in the `BlobStore`, records the
   attachment and reads it back. The HTTP crate no longer touches the file store or names a storage key; what leaves the data
   plane is an `Attachment` without keys. `BlobRef` is the opaque name of a stored file.
-- `OwnerRecords` and `Usage` (what the data plane tells the control plane) are in `chuck-data`, which keeps `chuck-data`
-  free of any dependency on `chuck-control`. `chuck-control` re-exports them and defines `Store`, the trait that combines
+- `OwnerRecords` and `Usage` (what the data plane tells the control plane) are in `cards-data`, which keeps `cards-data`
+  free of any dependency on `cards-control`. `cards-control` re-exports them and defines `Store`, the trait that combines
   `NoteStore`, `AccountRecords` and `OwnerRecords`; servers and the HTTP edge are built on `dyn Store`.
-- `Principal` is defined in `chuck-control`, so the HTTP extractor is a wrapper, `chuck_http::api::Authed`.
-- `chuck-core` also holds the byte-level helpers (`media`, `export`, `zip`) and `tagging`, which depend on nothing.
-- The top-level `chuck` package re-exports the old module paths (`chuck::store`, `chuck::api`, `chuck::sqlite`, ...).
-- `tests/workspace.rs` fails if a crate gains a dependency that is not in the table, or if `chuck-core`, `chuck-data`,
-  `chuck-control` or `chuck-mgmt` start using a web or database library.
+- `Principal` is defined in `cards-control`, so the HTTP extractor is a wrapper, `cards_http::api::Authed`.
+- `cards-core` also holds the byte-level helpers (`media`, `export`, `zip`) and `tagging`, which depend on nothing.
+- The top-level `cards` package re-exports the old module paths (`cards::store`, `cards::api`, `cards::sqlite`, ...).
+- `tests/workspace.rs` fails if a crate gains a dependency that is not in the table, or if `cards-core`, `cards-data`,
+  `cards-control` or `cards-mgmt` start using a web or database library.
 
 ## Phases
 

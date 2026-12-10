@@ -1,9 +1,9 @@
 //! Choosing a storage backend, and the promise that nothing above the storage traits knows which one it is.
 
-use chuck::control::Store;
-use chuck::store::NoteInput;
-use chuck::Options;
-use chuck_testkit::mem::MemStore;
+use cards::control::Store;
+use cards::store::NoteInput;
+use cards::Options;
+use cards_testkit::mem::MemStore;
 use std::sync::Arc;
 
 fn memory(_: &Options) -> Result<Arc<dyn Store>, String> {
@@ -13,8 +13,8 @@ fn memory(_: &Options) -> Result<Arc<dyn Store>, String> {
 #[tokio::test]
 async fn sqlite_is_the_default_and_unknown_names_say_what_is_available() {
     let mut opts = Options::from_env();
-    if std::env::var("CHUCK_STORE").is_err() {
-        assert_eq!(opts.backend, chuck::DEFAULT_BACKEND);
+    if std::env::var("CARDS_STORE").is_err() {
+        assert_eq!(opts.backend, cards::DEFAULT_BACKEND);
     }
     opts.backend = "postgres".into();
     let err = opts.open_store().err().expect("no such backend");
@@ -48,7 +48,7 @@ async fn the_tag_tools_use_whatever_backend_is_configured() {
         store.create("me", &NoteInput { body: format!("deploy the lambda stack {i} #aws"), ..Default::default() }).await.unwrap();
     }
     assert_eq!(store.owners().await.unwrap(), vec![("me".to_string(), 6)]);
-    let docs = chuck::tagmodel::training_docs(&*store, "me").await.unwrap();
+    let docs = cards::tagmodel::training_docs(&*store, "me").await.unwrap();
     assert_eq!(docs.len(), 6);
-    assert!(chuck::tagging::evaluate(&docs).to_string().contains("tagged notes: 6"));
+    assert!(cards::tagging::evaluate(&docs).to_string().contains("tagged notes: 6"));
 }

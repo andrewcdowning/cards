@@ -1,0 +1,11 @@
+[package]
+name = "cards-control"
+version = "0.1.0"
+edition = "2021"
+description = "Cards control plane: accounts and principals."
+publish = false
+
+[dependencies]
+cards-core = { path = "../cards-core" }
+cards-data = { path = "../cards-data" }
+async-trait = { workspace = true }

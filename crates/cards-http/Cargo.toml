@@ -1,0 +1,20 @@
+[package]
+name = "cards-http"
+version = "0.1.0"
+edition = "2021"
+description = "Cards HTTP edge: routers, authentication, principal resolution."
+publish = false
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+jsonwebtoken = { workspace = true }
+base64 = { workspace = true }
+ureq = { workspace = true }
+cards-core = { path = "../cards-core" }
+cards-data = { path = "../cards-data" }
+cards-control = { path = "../cards-control" }
+cards-mgmt = { path = "../cards-mgmt" }
+cards-webpush = { path = "../cards-webpush" }

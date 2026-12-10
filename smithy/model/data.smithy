@@ -1,6 +1,6 @@
 $version: "2"
 
-namespace chuck.api
+namespace cards.api
 
 use aws.protocols#restJson1
 
@@ -8,7 +8,7 @@ use aws.protocols#restJson1
 /// how the user signs in (local, shared token, proxy header, JWT) is decided by the deployment, so no authentication
 /// scheme is modelled here. Each user sees only their own data, administrators included.
 @restJson1
-service ChuckData {
+service CardsData {
     version: "2025-01-01"
     operations: [
         ListNotes

@@ -1,10 +1,10 @@
 [package]
-name = "chuck"
+name = "cards"
 version = "0.1.0"
 edition = "2021"
 
 # The server is a workspace of crates, one per plane plus the edge and the storage backend. This package is the binary and
-# the library that ties them together; it re-exports the old module paths (`chuck::store`, `chuck::api`, ...).
+# the library that ties them together; it re-exports the old module paths (`cards::store`, `cards::api`, ...).
 [workspace]
 members = ["crates/*"]
 # `cargo test` and `cargo build` at the top cover every crate, not just this package
@@ -26,21 +26,21 @@ async-trait = "0.1"
 axum = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }
-chuck-core = { path = "crates/chuck-core" }
-chuck-data = { path = "crates/chuck-data" }
-chuck-control = { path = "crates/chuck-control" }
-chuck-mgmt = { path = "crates/chuck-mgmt" }
-chuck-store-sqlite = { path = "crates/chuck-store-sqlite" }
-chuck-store-dynamodb = { path = "crates/chuck-store-dynamodb" }
-chuck-http = { path = "crates/chuck-http" }
-chuck-webpush = { path = "crates/chuck-webpush" }
+cards-core = { path = "crates/cards-core" }
+cards-data = { path = "crates/cards-data" }
+cards-control = { path = "crates/cards-control" }
+cards-mgmt = { path = "crates/cards-mgmt" }
+cards-store-sqlite = { path = "crates/cards-store-sqlite" }
+cards-store-dynamodb = { path = "crates/cards-store-dynamodb" }
+cards-http = { path = "crates/cards-http" }
+cards-webpush = { path = "crates/cards-webpush" }
 
 [dev-dependencies]
 aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-sdk-sts = "1"
 futures-util = "0.3"
 async-trait = { workspace = true }
-chuck-testkit = { path = "crates/chuck-testkit" }
+cards-testkit = { path = "crates/cards-testkit" }
 rusqlite = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

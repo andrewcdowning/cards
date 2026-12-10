@@ -6,9 +6,9 @@
 
 #![allow(dead_code)]
 
-use chuck::control::Store;
-use chuck::sqlite::SqliteStore;
-use chuck_testkit::mem::MemStore;
+use cards::control::Store;
+use cards::sqlite::SqliteStore;
+use cards_testkit::mem::MemStore;
 use std::sync::Arc;
 
 /// A new, empty backend by name: `sqlite` or `memory`.

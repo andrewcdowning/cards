@@ -1,0 +1,12 @@
+[package]
+name = "cards-mgmt"
+version = "0.1.0"
+edition = "2021"
+description = "Cards management plane: administration and maintenance."
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+cards-core = { path = "../cards-core" }
+cards-data = { path = "../cards-data" }
+cards-control = { path = "../cards-control" }

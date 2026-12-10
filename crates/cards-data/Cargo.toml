@@ -1,0 +1,16 @@
+[package]
+name = "cards-data"
+version = "0.1.0"
+edition = "2021"
+description = "Cards data plane: services over thin storage traits."
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+async-trait = { workspace = true }
+cards-core = { path = "../cards-core" }
+
+[dev-dependencies]
+futures-executor = "0.3"

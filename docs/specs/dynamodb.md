@@ -1,9 +1,9 @@
 # DynamoDB backend
 
-Status: built (`crates/chuck-store-dynamodb`). Passes the whole store contract on DynamoDB Local and on real DynamoDB.
+Status: built (`crates/cards-store-dynamodb`). Passes the whole store contract on DynamoDB Local and on real DynamoDB.
 
-Pick it with `CHUCK_STORE=dynamodb` and `CHUCK_DYNAMODB_TABLE=<name>`. The region and credentials come from the usual AWS
-settings (`AWS_REGION`, `AWS_PROFILE`, a Lambda's or instance's role). `CHUCK_DYNAMODB_CREATE=1` creates the table and its
+Pick it with `CARDS_STORE=dynamodb` and `CARDS_DYNAMODB_TABLE=<name>`. The region and credentials come from the usual AWS
+settings (`AWS_REGION`, `AWS_PROFILE`, a Lambda's or instance's role). `CARDS_DYNAMODB_CREATE=1` creates the table and its
 indexes if they are missing, with on-demand billing; otherwise create it yourself (layout below). Files are not in DynamoDB:
 use a `BlobStore` (the local folder today; S3 is the next piece for Lambda).
 
@@ -48,7 +48,7 @@ Two sparse global indexes:
   request costs roughly (owner's data size / 4 KB) read units. On-demand pricing makes that a fraction of a cent for normal use.
 - **Index lag**: the `due` index is updated shortly after a write, not with it, so a reminder can be sent a second or so late.
   Moving a reminder on checks the card itself, so the index can never cause a reminder to be sent twice or moved wrongly.
-- **Listing owners and the tag tools** (`chuck eval-tags`) scan the table. They are for operators, not requests.
+- **Listing owners and the tag tools** (`cards eval-tags`) scan the table. They are for operators, not requests.
 - **Deleting an account** deletes its items in batches of 25. If it fails part way the account stays `deleting` and the same
   call finishes the job, as on SQLite.
 
@@ -59,7 +59,7 @@ two-servers conflict check:
 
 - on **DynamoDB Local** when it is present (`scripts/dynamodb-local.sh` downloads it into `target/dynamodb-local`; it needs Java
   17 or later), started in memory on a free port; about 10 seconds;
-- on **real DynamoDB** with `CHUCK_DYNAMODB_TEST_AWS=1 CHUCK_DYNAMODB_TEST_ACCOUNT=<account id>`: it checks the credentials
+- on **real DynamoDB** with `CARDS_DYNAMODB_TEST_AWS=1 CARDS_DYNAMODB_TEST_ACCOUNT=<account id>`: it checks the credentials
   belong to that account before creating anything, makes a new table, and deletes it at the end whether the cases pass or not;
   about 3 minutes;
-- otherwise it says why and passes (`CHUCK_REQUIRE_DYNAMODB=1` makes that an error).
+- otherwise it says why and passes (`CARDS_REQUIRE_DYNAMODB=1` makes that an error).

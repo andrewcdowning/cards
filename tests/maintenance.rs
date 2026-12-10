@@ -1,17 +1,17 @@
 //! The management plane: the orphan sweeper and the rules for administering accounts.
 
-use chuck::admin::{sweep_orphans, AdminError, AdminService, SWEEP_GRACE_SECS};
-use chuck::blob::{key_for, BlobStore, FsBlobStore, MemBlobStore};
-use chuck::control::{AccountRecords, AccountService, AccountStatus, OwnerPurger, OwnerRecords, Principal, Role};
-use chuck_testkit::mem::MemStore;
-use chuck::store::{NewAttachment, NoteInput, NoteStore, StoreError};
+use cards::admin::{sweep_orphans, AdminError, AdminService, SWEEP_GRACE_SECS};
+use cards::blob::{key_for, BlobStore, FsBlobStore, MemBlobStore};
+use cards::control::{AccountRecords, AccountService, AccountStatus, OwnerPurger, OwnerRecords, Principal, Role};
+use cards_testkit::mem::MemStore;
+use cards::store::{NewAttachment, NoteInput, NoteStore, StoreError};
 use std::sync::Arc;
 
 const NOW: i64 = 1_000_000;
 
 async fn attach(store: &MemStore, owner: &str, key: &str) {
     let n = store.create(owner, &NoteInput { body: format!("card for {key}"), ..Default::default() }).await.unwrap();
-    let a = NewAttachment { mime: "image/jpeg".into(), bytes: 1, width: None, height: None, duration_ms: None, name: None, sha256: "x".into(), file: chuck::blob::BlobRef::from_stored(key) };
+    let a = NewAttachment { mime: "image/jpeg".into(), bytes: 1, width: None, height: None, duration_ms: None, name: None, sha256: "x".into(), file: cards::blob::BlobRef::from_stored(key) };
     store.add_attachment(owner, &n.id, &a).await.unwrap();
 }
 
@@ -56,7 +56,7 @@ async fn a_file_stored_again_is_not_taken_for_abandoned() {
 
 #[tokio::test]
 async fn the_folder_store_refreshes_times_lists_leftovers_and_ignores_foreign_files() {
-    let dir = std::env::temp_dir().join(format!("chuck-sweep-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cards-sweep-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let blobs = FsBlobStore::open(&dir).unwrap();
     let key = key_for("ann", b"picture");
@@ -109,7 +109,7 @@ async fn only_administrators_may_administer_and_never_themselves() {
     let (admin, store, blobs) = admin_service();
     let (root, ann) = (who("root", Role::Admin), who("ann", Role::User));
     for id in ["root", "ann", "bob"] {
-        store.insert_account_if_absent(&chuck::store::User { id: id.into(), display_name: None, role: "user".into(), status: "active".into(), created_at: 1, last_seen_at: None }).await.unwrap();
+        store.insert_account_if_absent(&cards::store::User { id: id.into(), display_name: None, role: "user".into(), status: "active".into(), created_at: 1, last_seen_at: None }).await.unwrap();
     }
 
     assert!(matches!(admin.accounts(&ann).await, Err(AdminError::Forbidden)));

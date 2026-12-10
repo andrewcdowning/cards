@@ -1,0 +1,1936 @@
+{
+    "openapi": "3.0.2",
+    "info": {
+        "title": "CardsData",
+        "version": "2025-01-01",
+        "description": "The data plane: a user's own cards, tags, rules, files and tag suggestions. Every operation requires a signed-in user;\nhow the user signs in (local, shared token, proxy header, JWT) is decided by the deployment, so no authentication\nscheme is modelled here. Each user sees only their own data, administrators included."
+    },
+    "paths": {
+        "/api/export": {
+            "get": {
+                "description": "All matching notes as one Markdown file, oldest first. Takes the same filters as ListNotes; paging is ignored.",
+                "operationId": "ExportNotes",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "tag",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Unix seconds.",
+                        "schema": {
+                            "type": "number",
+                            "description": "Unix seconds."
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Unix seconds.",
+                        "schema": {
+                            "type": "number",
+                            "description": "Unix seconds."
+                        }
+                    },
+                    {
+                        "name": "reminders",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "ExportNotes 200 response",
+                        "headers": {
+                            "Content-Disposition": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "text/markdown": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ExportNotesOutputPayload"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/media/{id}": {
+            "delete": {
+                "operationId": "DeleteMedia",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies a file on a card. Same shape as a card id.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies a file on a card. Same shape as a card id."
+                        },
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "DeleteMedia 204 response"
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "get": {
+                "description": "Serves a file, or its preview with thumb=true. Supports Range (206) and conditional (304) requests. The response is\ncacheable for a long time only when v matches the attachment's current version.",
+                "operationId": "GetMedia",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies a file on a card. Same shape as a card id.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies a file on a card. Same shape as a card id."
+                        },
+                        "required": true
+                    },
+                    {
+                        "name": "thumb",
+                        "in": "query",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "v",
+                        "in": "query",
+                        "description": "The attachment's version, from its JSON.",
+                        "schema": {
+                            "type": "string",
+                            "description": "The attachment's version, from its JSON."
+                        }
+                    },
+                    {
+                        "name": "If-None-Match",
+                        "in": "header",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "Range",
+                        "in": "header",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "GetMedia 200 response",
+                        "headers": {
+                            "Cache-Control": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "Content-Range": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "Content-Type": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "ETag": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/octet-stream": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GetMediaOutputPayload"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/media/{id}/thumb": {
+            "put": {
+                "description": "The body is a small preview image (at most 1024 pixels on each side) made by the client.",
+                "operationId": "PutThumb",
+                "requestBody": {
+                    "content": {
+                        "application/octet-stream": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PutThumbInputPayload"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies a file on a card. Same shape as a card id.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies a file on a card. Same shape as a card id."
+                        },
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "PutThumb 204 response"
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "TooLarge 413 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TooLargeResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/notes": {
+            "get": {
+                "description": "Newest first; open todos come first. Supports full-text search, a tag, a date range and paging.",
+                "operationId": "ListNotes",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "description": "Free-text search (prefix match on each word).",
+                        "schema": {
+                            "type": "string",
+                            "description": "Free-text search (prefix match on each word)."
+                        }
+                    },
+                    {
+                        "name": "tag",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive range on created_at.",
+                        "schema": {
+                            "type": "number",
+                            "description": "Inclusive range on created_at."
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "Unix seconds.",
+                        "schema": {
+                            "type": "number",
+                            "description": "Unix seconds."
+                        }
+                    },
+                    {
+                        "name": "reminders",
+                        "in": "query",
+                        "description": "Only pending reminders, soonest first.",
+                        "schema": {
+                            "type": "boolean",
+                            "description": "Only pending reminders, soonest first."
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "number"
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "description": "Deprecated: use `after`. Ignored when `after` is given.",
+                        "schema": {
+                            "type": "number",
+                            "description": "Deprecated: use `after`. Ignored when `after` is given.\nThis shape is deprecated: use after",
+                            "deprecated": true
+                        }
+                    },
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "description": "The `next` value of the previous page. The page starts just after the card it names, so cards added or\nremoved in between never cause gaps or repeats. Opaque: do not build or parse it.",
+                        "schema": {
+                            "type": "string",
+                            "description": "The `next` value of the previous page. The page starts just after the card it names, so cards added or\nremoved in between never cause gaps or repeats. Opaque: do not build or parse it."
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "ListNotes 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ListNotesResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "CreateNote",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/NoteInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "parameters": [
+                    {
+                        "name": "media",
+                        "in": "query",
+                        "description": "Set when files will be uploaded next, so the card may start without text.",
+                        "schema": {
+                            "type": "boolean",
+                            "description": "Set when files will be uploaded next, so the card may start without text."
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "CreateNote 201 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Note"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/notes/{id}": {
+            "delete": {
+                "operationId": "DeleteNote",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised."
+                        },
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "DeleteNote 204 response"
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "UpdateNote",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/NoteInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised."
+                        },
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "UpdateNote 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Note"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/notes/{id}/attachments": {
+            "post": {
+                "description": "The body is the raw file (image, or WebM, Ogg, M4A, MP3 or WAV audio). The type is detected from the bytes and\nlocation metadata is stripped before storing.",
+                "operationId": "AddAttachment",
+                "requestBody": {
+                    "content": {
+                        "application/octet-stream": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AddAttachmentInputPayload"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised."
+                        },
+                        "required": true
+                    },
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "description": "Original file name (display only).",
+                        "schema": {
+                            "type": "string",
+                            "description": "Original file name (display only)."
+                        }
+                    },
+                    {
+                        "name": "duration_ms",
+                        "in": "query",
+                        "description": "Audio length measured by the browser, 0 to 6 hours (display only).",
+                        "schema": {
+                            "type": "number",
+                            "description": "Audio length measured by the browser, 0 to 6 hours (display only)."
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "AddAttachment 201 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Attachment"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "TooLarge 413 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TooLargeResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/notes/{id}/move": {
+            "post": {
+                "description": "Puts a card between two neighbours. At least one of prev and next is required. Open todos stay above other cards.",
+                "operationId": "MoveNote",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/MoveNoteRequestContent"
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised."
+                        },
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "MoveNote 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Note"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/push/key": {
+            "get": {
+                "description": "The server's public key for browser push: pass it to `pushManager.subscribe` as `applicationServerKey`. 404 when this\nserver does not run push notifications.",
+                "operationId": "GetPushKey",
+                "responses": {
+                    "200": {
+                        "description": "GetPushKey 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GetPushKeyResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/push/subscription": {
+            "post": {
+                "description": "Signs this browser up to be told when a reminder is due, even with the page closed. Send what the browser's\n`PushSubscription.toJSON()` gives, plus the user's time zone (such as \"Europe/London\"), which repeating reminders use.\nSending the same endpoint again replaces it. At most 10 devices per account.",
+                "operationId": "PutPushSubscription",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PutPushSubscriptionRequestContent"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "204": {
+                        "description": "PutPushSubscription 204 response"
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/push/unsubscribe": {
+            "post": {
+                "description": "Stops alerts to one browser. Succeeds whether or not it was signed up.",
+                "operationId": "DeletePushSubscription",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeletePushSubscriptionRequestContent"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "204": {
+                        "description": "DeletePushSubscription 204 response"
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/rules": {
+            "get": {
+                "operationId": "ListRules",
+                "responses": {
+                    "200": {
+                        "description": "ListRules 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ListRulesResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "AddRule",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AddRuleRequestContent"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "AddRule 201 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Rule"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/rules/apply": {
+            "post": {
+                "description": "Applies every rule to the caller's existing notes.",
+                "operationId": "ApplyRules",
+                "responses": {
+                    "200": {
+                        "description": "ApplyRules 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApplyRulesResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/rules/{id}": {
+            "delete": {
+                "operationId": "DeleteRule",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Identifies an auto-tag rule. Same shape as a card id.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                            "description": "Identifies an auto-tag rule. Same shape as a card id."
+                        },
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "DeleteRule 204 response"
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "NotFound 404 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NotFoundResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/suggest": {
+            "post": {
+                "description": "Suggests tags for text being written, from the caller's own tagged notes.",
+                "operationId": "Suggest",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SuggestRequestContent"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Suggest 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SuggestionSet"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/suggest/feedback": {
+            "post": {
+                "operationId": "SuggestionFeedback",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SuggestionFeedbackRequestContent"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "204": {
+                        "description": "SuggestionFeedback 204 response"
+                    },
+                    "400": {
+                        "description": "BadRequest 400 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BadRequestResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict 409 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tags": {
+            "get": {
+                "operationId": "ListTags",
+                "responses": {
+                    "200": {
+                        "description": "ListTags 200 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ListTagsResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized 401 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnauthorizedResponseContent"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "InternalError 500 response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InternalErrorResponseContent"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "AddAttachmentInputPayload": {
+                "type": "string",
+                "format": "byte"
+            },
+            "AddRuleRequestContent": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string"
+                    },
+                    "tag": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "pattern",
+                    "tag"
+                ]
+            },
+            "ApplyRulesResponseContent": {
+                "type": "object",
+                "properties": {
+                    "changed": {
+                        "type": "number",
+                        "description": "Number of notes whose tags changed."
+                    }
+                },
+                "required": [
+                    "changed"
+                ]
+            },
+            "Attachment": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                        "description": "Identifies a file on a card. Same shape as a card id."
+                    },
+                    "note_id": {
+                        "type": "string",
+                        "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                        "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised."
+                    },
+                    "mime": {
+                        "type": "string",
+                        "description": "Detected from the file's bytes."
+                    },
+                    "bytes": {
+                        "type": "number"
+                    },
+                    "width": {
+                        "type": "number"
+                    },
+                    "height": {
+                        "type": "number"
+                    },
+                    "duration_ms": {
+                        "type": "number",
+                        "description": "Audio length as measured by the uploading browser (display only)."
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Original file name (display only)."
+                    },
+                    "has_thumb": {
+                        "type": "boolean"
+                    },
+                    "v": {
+                        "type": "string",
+                        "description": "Changes whenever the file or its preview changes; put it in the media URL so caches never show a stale file."
+                    }
+                },
+                "required": [
+                    "bytes",
+                    "has_thumb",
+                    "id",
+                    "mime",
+                    "note_id",
+                    "v"
+                ]
+            },
+            "BadRequestResponseContent": {
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "error"
+                ]
+            },
+            "CardKind": {
+                "type": "string",
+                "enum": [
+                    "note",
+                    "todo",
+                    "reminder",
+                    "media"
+                ]
+            },
+            "ConflictResponseContent": {
+                "type": "object",
+                "description": "The data changed meanwhile (for example the card was removed while saving), or the account is in a state that forbids the\naction. Look again and retry.",
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "error"
+                ]
+            },
+            "DeletePushSubscriptionRequestContent": {
+                "type": "object",
+                "properties": {
+                    "endpoint": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "endpoint"
+                ]
+            },
+            "ExportNotesOutputPayload": {
+                "type": "string",
+                "format": "byte"
+            },
+            "FeedbackAction": {
+                "type": "string",
+                "enum": [
+                    "accepted",
+                    "dismissed"
+                ]
+            },
+            "GetMediaOutputPayload": {
+                "type": "string",
+                "format": "byte"
+            },
+            "GetPushKeyResponseContent": {
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "base64url of the 65-byte public key."
+                    }
+                },
+                "required": [
+                    "key"
+                ]
+            },
+            "InternalErrorResponseContent": {
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "error"
+                ]
+            },
+            "ListNotesResponseContent": {
+                "type": "object",
+                "properties": {
+                    "notes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Note"
+                        }
+                    },
+                    "next": {
+                        "type": "string",
+                        "description": "Present when more cards may follow; pass it as `after`."
+                    }
+                },
+                "required": [
+                    "notes"
+                ]
+            },
+            "ListRulesResponseContent": {
+                "type": "object",
+                "properties": {
+                    "rules": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Rule"
+                        }
+                    }
+                },
+                "required": [
+                    "rules"
+                ]
+            },
+            "ListTagsResponseContent": {
+                "type": "object",
+                "properties": {
+                    "tags": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/TagCount"
+                        }
+                    }
+                },
+                "required": [
+                    "tags"
+                ]
+            },
+            "MoveNoteRequestContent": {
+                "type": "object",
+                "properties": {
+                    "prev": {
+                        "type": "string",
+                        "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                        "description": "The card that will be directly above this one, or absent for the top of its group."
+                    },
+                    "next": {
+                        "type": "string",
+                        "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                        "description": "The card that will be directly below this one, or absent for the bottom."
+                    }
+                }
+            },
+            "NotFoundResponseContent": {
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "error"
+                ]
+            },
+            "Note": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                        "description": "Identifies a card. 26 characters (Crockford base32), assigned by the server; treat it as opaque text. Ids made earlier\nsort earlier, but nothing else about them is promised."
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/CardKind"
+                    },
+                    "body": {
+                        "type": "string"
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "created_at": {
+                        "type": "number",
+                        "description": "Unix seconds."
+                    },
+                    "updated_at": {
+                        "type": "number",
+                        "description": "Unix seconds."
+                    },
+                    "remind_at": {
+                        "type": "number",
+                        "description": "Next time the reminder is due."
+                    },
+                    "repeat": {
+                        "$ref": "#/components/schemas/Repeat"
+                    },
+                    "reminder_done": {
+                        "type": "boolean"
+                    },
+                    "due_at": {
+                        "type": "number",
+                        "description": "Due date of a todo card."
+                    },
+                    "attachments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Attachment"
+                        }
+                    }
+                },
+                "required": [
+                    "attachments",
+                    "body",
+                    "created_at",
+                    "id",
+                    "kind",
+                    "reminder_done",
+                    "tags",
+                    "updated_at"
+                ]
+            },
+            "NoteInput": {
+                "type": "object",
+                "properties": {
+                    "body": {
+                        "type": "string"
+                    },
+                    "remind_at": {
+                        "type": "number",
+                        "description": "Unix seconds."
+                    },
+                    "repeat": {
+                        "$ref": "#/components/schemas/Repeat"
+                    },
+                    "reminder_done": {
+                        "type": "boolean"
+                    },
+                    "due_at": {
+                        "type": "number",
+                        "description": "Unix seconds."
+                    }
+                },
+                "required": [
+                    "body"
+                ]
+            },
+            "PushKeys": {
+                "type": "object",
+                "properties": {
+                    "p256dh": {
+                        "type": "string"
+                    },
+                    "auth": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "auth",
+                    "p256dh"
+                ]
+            },
+            "PutPushSubscriptionRequestContent": {
+                "type": "object",
+                "properties": {
+                    "endpoint": {
+                        "type": "string",
+                        "description": "The push service's URL for this browser. Must be https and point to a public server."
+                    },
+                    "keys": {
+                        "$ref": "#/components/schemas/PushKeys"
+                    },
+                    "tz": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "endpoint",
+                    "keys"
+                ]
+            },
+            "PutThumbInputPayload": {
+                "type": "string",
+                "format": "byte"
+            },
+            "Repeat": {
+                "type": "string",
+                "enum": [
+                    "daily",
+                    "weekdays",
+                    "weekly",
+                    "monthly"
+                ]
+            },
+            "Rule": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+                        "description": "Identifies an auto-tag rule. Same shape as a card id."
+                    },
+                    "pattern": {
+                        "type": "string",
+                        "description": "Keywords separated by `|` or `,`; the rule fires if any appears (case-insensitive)."
+                    },
+                    "tag": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "pattern",
+                    "tag"
+                ]
+            },
+            "SuggestRequestContent": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "text"
+                ]
+            },
+            "Suggestion": {
+                "type": "object",
+                "properties": {
+                    "tag": {
+                        "type": "string"
+                    },
+                    "confidence": {
+                        "type": "number",
+                        "description": "Estimated probability (0 to 1) that the tag fits.",
+                        "format": "double"
+                    },
+                    "tier": {
+                        "type": "string",
+                        "description": "\"high\" or \"medium\"."
+                    },
+                    "why": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "The strongest evidence, for display."
+                    }
+                },
+                "required": [
+                    "confidence",
+                    "tag",
+                    "tier",
+                    "why"
+                ]
+            },
+            "SuggestionFeedbackRequestContent": {
+                "type": "object",
+                "properties": {
+                    "tag": {
+                        "type": "string"
+                    },
+                    "action": {
+                        "$ref": "#/components/schemas/FeedbackAction"
+                    },
+                    "confidence": {
+                        "type": "number",
+                        "description": "The confidence that was shown for the suggestion.",
+                        "format": "double"
+                    }
+                },
+                "required": [
+                    "action",
+                    "tag"
+                ]
+            },
+            "SuggestionSet": {
+                "type": "object",
+                "properties": {
+                    "suggestions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Suggestion"
+                        }
+                    },
+                    "tagged_notes": {
+                        "type": "number",
+                        "description": "Notes with at least one tag the user wrote: what the model learned from."
+                    },
+                    "calibrated": {
+                        "type": "boolean"
+                    },
+                    "calibrate_at": {
+                        "type": "number",
+                        "description": "Tagged notes needed before calibration."
+                    }
+                },
+                "required": [
+                    "calibrate_at",
+                    "calibrated",
+                    "suggestions",
+                    "tagged_notes"
+                ]
+            },
+            "TagCount": {
+                "type": "object",
+                "properties": {
+                    "tag": {
+                        "type": "string"
+                    },
+                    "count": {
+                        "type": "number"
+                    }
+                },
+                "required": [
+                    "count",
+                    "tag"
+                ]
+            },
+            "TooLargeResponseContent": {
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "error"
+                ]
+            },
+            "UnauthorizedResponseContent": {
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "error"
+                ]
+            }
+        }
+    }
+}

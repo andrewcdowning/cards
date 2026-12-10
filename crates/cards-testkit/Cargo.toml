@@ -1,0 +1,14 @@
+[package]
+name = "cards-testkit"
+version = "0.1.0"
+edition = "2021"
+description = "Cards test support: conformance suite and in-memory backend."
+publish = false
+
+[dependencies]
+serde_json = { workspace = true }
+cards-core = { path = "../cards-core" }
+cards-data = { path = "../cards-data" }
+cards-control = { path = "../cards-control" }
+async-trait = { workspace = true }
+futures-util = "0.3"

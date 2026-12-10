@@ -7,13 +7,13 @@ COPY crates ./crates
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim
-RUN useradd --system --create-home --uid 10001 chuck \
- && mkdir /data && chown chuck /data
-COPY --from=build /src/target/release/chuck /usr/local/bin/chuck
-USER chuck
-ENV CHUCK_DB=/data/chuck.db \
-    CHUCK_ADDR=0.0.0.0:8080
+RUN useradd --system --create-home --uid 10001 cards \
+ && mkdir /data && chown cards /data
+COPY --from=build /src/target/release/cards /usr/local/bin/cards
+USER cards
+ENV CARDS_DB=/data/cards.db \
+    CARDS_ADDR=0.0.0.0:8080
 VOLUME /data
 EXPOSE 8080
 # No curl in the slim image; /healthz is meant for the load balancer or orchestrator health check.
-CMD ["chuck"]
+CMD ["cards"]

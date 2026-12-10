@@ -1,11 +1,11 @@
 // Tries the real thing: turns alerts on in headless Chrome (which subscribes through Google's push service), creates a
 // reminder that is already due, and waits for the server's sender to push it back. Needs internet access and a server
-// started with CHUCK_PUSH_SECONDS=2 or similar. Debug aid, not part of the test suite:
-//   CHUCK_URL=http://127.0.0.1:3103 node e2e/push-probe.mjs
+// started with CARDS_PUSH_SECONDS=2 or similar. Debug aid, not part of the test suite:
+//   CARDS_URL=http://127.0.0.1:3103 node e2e/push-probe.mjs
 import puppeteer from "puppeteer-core";
 import fs from "node:fs";
 
-const URL_ = process.env.CHUCK_URL;
+const URL_ = process.env.CARDS_URL;
 const exe = process.env.CHROME || ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(p => fs.existsSync(p));
 const b = await puppeteer.launch({ executablePath: exe, headless: true, args: ["--no-sandbox"] });
 const ctx = b.defaultBrowserContext();

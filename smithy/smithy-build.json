@@ -6,13 +6,13 @@
   },
   "projections": {
     "data": {
-      "plugins": { "openapi": { "service": "chuck.api#ChuckData", "protocol": "aws.protocols#restJson1", "version": "3.0.2" } }
+      "plugins": { "openapi": { "service": "cards.api#CardsData", "protocol": "aws.protocols#restJson1", "version": "3.0.2" } }
     },
     "control": {
-      "plugins": { "openapi": { "service": "chuck.api#ChuckControl", "protocol": "aws.protocols#restJson1", "version": "3.0.2" } }
+      "plugins": { "openapi": { "service": "cards.api#CardsControl", "protocol": "aws.protocols#restJson1", "version": "3.0.2" } }
     },
     "admin": {
-      "plugins": { "openapi": { "service": "chuck.api#ChuckAdmin", "protocol": "aws.protocols#restJson1", "version": "3.0.2" } }
+      "plugins": { "openapi": { "service": "cards.api#CardsAdmin", "protocol": "aws.protocols#restJson1", "version": "3.0.2" } }
     }
   }
 }

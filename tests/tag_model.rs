@@ -1,11 +1,11 @@
 //! When tag models are rebuilt. One user's edits must not make anyone else's model retrain (they used to, through a
 //! single global counter), and the cache must stay bounded however many users there are.
 
-use chuck_testkit::mem::MemStore;
-use chuck::service::HasRecords;
-use chuck::sqlite::SqliteStore;
-use chuck::store::{NoteInput, NoteStore};
-use chuck::tagmodel::{ModelCache, TagModelService, TagSource};
+use cards_testkit::mem::MemStore;
+use cards::service::HasRecords;
+use cards::sqlite::SqliteStore;
+use cards::store::{NoteInput, NoteStore};
+use cards::tagmodel::{ModelCache, TagModelService, TagSource};
 
 fn note(body: &str) -> NoteInput {
     NoteInput { body: body.into(), ..Default::default() }
@@ -86,9 +86,9 @@ async fn the_cache_is_bounded_and_keeps_recently_used_models() {
 
 #[tokio::test]
 async fn deleting_an_account_forgets_its_model() {
-    use chuck::auth::Identity;
-    use chuck::blob::MemBlobStore;
-    use chuck::control::{AccountRecords, AccountService, OwnerPurger, OwnerRecords};
+    use cards::auth::Identity;
+    use cards::blob::MemBlobStore;
+    use cards::control::{AccountRecords, AccountService, OwnerPurger, OwnerRecords};
     use std::sync::Arc;
     let store = Arc::new(SqliteStore::open(":memory:").unwrap());
     let records: Arc<dyn OwnerRecords> = store.clone();

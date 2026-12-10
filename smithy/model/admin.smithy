@@ -1,6 +1,6 @@
 $version: "2"
 
-namespace chuck.api
+namespace cards.api
 
 use aws.protocols#restJson1
 
@@ -8,7 +8,7 @@ use aws.protocols#restJson1
 /// anyone's content, and cannot disable or delete their own account here. Every operation is refused to non-administrators
 /// with 403.
 @restJson1
-service ChuckAdmin {
+service CardsAdmin {
     version: "2025-01-01"
     operations: [
         ListUsers

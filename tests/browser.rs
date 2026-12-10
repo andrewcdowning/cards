@@ -1,6 +1,6 @@
 //! Click-through tests: starts the real server on a scratch database and drives the page in headless Chrome with the
 //! scripts in `e2e/`. Needs Node, Chrome and `npm install` in `e2e/`. When any of them is missing the test says so and
-//! passes, unless CHUCK_REQUIRE_BROWSER=1 is set (use that in CI so a missing browser cannot hide a broken page).
+//! passes, unless CARDS_REQUIRE_BROWSER=1 is set (use that in CI so a missing browser cannot hide a broken page).
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -25,10 +25,10 @@ fn chrome_exists() -> bool {
 }
 
 fn skip(why: &str) {
-    if std::env::var("CHUCK_REQUIRE_BROWSER").as_deref() == Ok("1") {
+    if std::env::var("CARDS_REQUIRE_BROWSER").as_deref() == Ok("1") {
         panic!("browser tests are required but cannot run: {why}");
     }
-    eprintln!("skipping the browser tests: {why} (set CHUCK_REQUIRE_BROWSER=1 to make this an error)");
+    eprintln!("skipping the browser tests: {why} (set CARDS_REQUIRE_BROWSER=1 to make this an error)");
 }
 
 #[test]
@@ -44,17 +44,17 @@ fn page_click_through() {
         return skip("no Chrome found (set CHROME to its path)");
     }
 
-    let dir = std::env::temp_dir().join(format!("chuck-browser-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cards-browser-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let addr = format!("127.0.0.1:{port}");
     let server = Server(
-        Command::new(env!("CARGO_BIN_EXE_chuck"))
-            .env("CHUCK_DB", dir.join("c.db"))
-            .env("CHUCK_MEDIA_DIR", dir.join("media"))
-            .env("CHUCK_ADDR", &addr)
-            .env("CHUCK_SWEEP_MINUTES", "0")
+        Command::new(env!("CARGO_BIN_EXE_cards"))
+            .env("CARDS_DB", dir.join("c.db"))
+            .env("CARDS_MEDIA_DIR", dir.join("media"))
+            .env("CARDS_ADDR", &addr)
+            .env("CARDS_SWEEP_MINUTES", "0")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -69,7 +69,7 @@ fn page_click_through() {
     let out = Command::new("node")
         .args(["--test", "--test-reporter=spec", "page.test.mjs"])
         .current_dir(&e2e)
-        .env("CHUCK_URL", format!("http://{addr}"))
+        .env("CARDS_URL", format!("http://{addr}"))
         .output()
         .expect("run node");
     drop(server);

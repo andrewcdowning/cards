@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../smithy"
 command -v smithy >/dev/null 2>&1 || { echo "smithy CLI not found on PATH; see scripts/smithy-build.sh" >&2; exit 1; }
 smithy build
 rm -f ../docs/openapi/*.openapi.json
-cp build/smithy/data/openapi/ChuckData.openapi.json ../docs/openapi/chuck-data.openapi.json
-cp build/smithy/control/openapi/ChuckControl.openapi.json ../docs/openapi/chuck-control.openapi.json
-cp build/smithy/admin/openapi/ChuckAdmin.openapi.json ../docs/openapi/chuck-admin.openapi.json
-echo "wrote docs/openapi/chuck-{data,control,admin}.openapi.json"
+cp build/smithy/data/openapi/CardsData.openapi.json ../docs/openapi/cards-data.openapi.json
+cp build/smithy/control/openapi/CardsControl.openapi.json ../docs/openapi/cards-control.openapi.json
+cp build/smithy/admin/openapi/CardsAdmin.openapi.json ../docs/openapi/cards-admin.openapi.json
+echo "wrote docs/openapi/cards-{data,control,admin}.openapi.json"

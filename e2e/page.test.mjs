@@ -1,5 +1,5 @@
-// Click-through tests for the Chuck page, driven through headless Chrome. Run by `cargo test --test browser`
-// (which starts a server and sets CHUCK_URL), or by hand: CHUCK_URL=http://127.0.0.1:3000 node --test e2e/
+// Click-through tests for the Cards page, driven through headless Chrome. Run by `cargo test --test browser`
+// (which starts a server and sets CARDS_URL), or by hand: CARDS_URL=http://127.0.0.1:3000 node --test e2e/
 //
 // Every test starts from an empty account and fails on any script error or console error, so a broken script
 // (a missing global, a bad import) shows up here even when the feature under test happens to work.
@@ -9,8 +9,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import puppeteer from "puppeteer-core";
 
-const URL_ = process.env.CHUCK_URL;
-assert.ok(URL_, "CHUCK_URL is not set");
+const URL_ = process.env.CARDS_URL;
+assert.ok(URL_, "CARDS_URL is not set");
 
 function chromePath() {
   const candidates = [
@@ -58,7 +58,7 @@ beforeEach(async () => {
   // a failed request is a problem unless it is the browser asking for a favicon
   page.on("response", r => { if (r.status() >= 400 && !r.url().endsWith("/favicon.ico")) problems.push(`${r.status()} ${r.url()}`); });
   page.on("dialog", d => d.accept());
-  await page.evaluateOnNewDocument(() => localStorage.setItem("chuck-view", "feed"));
+  await page.evaluateOnNewDocument(() => localStorage.setItem("cards-view", "feed"));
 });
 afterEach(async () => {
   await page.close();
@@ -85,7 +85,7 @@ const clickText = async (selector, text) => {
 
 test("the page loads with no errors and an empty feed", async () => {
   await open();
-  assert.equal(await page.title(), "Chuck");
+  assert.equal(await page.title(), "Cards");
   assert.match(await page.$eval("#out", e => e.textContent), /Nothing here yet/);
   assert.ok(await page.$("#composer textarea"));
 });
@@ -222,8 +222,8 @@ test("the board view lays cards out in a grid, and theme and view choices are re
   await page.waitForFunction(() => document.querySelector("#out")?.classList.contains("grid"));
   await clickText("#themes button", "Light");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
-  assert.equal(await page.evaluate(() => localStorage.getItem("chuck-theme")), "light");
-  assert.equal(await page.evaluate(() => localStorage.getItem("chuck-view")), "board");
+  assert.equal(await page.evaluate(() => localStorage.getItem("cards-theme")), "light");
+  assert.equal(await page.evaluate(() => localStorage.getItem("cards-view")), "board");
 });
 
 test("auto-tag rules can be added and applied to existing notes", async () => {
@@ -254,7 +254,7 @@ test("a due reminder raises an alert toast while the page is open", async () => 
 
 test("a picture can be attached to a new card and opened full size", async () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=", "base64");
-  const file = `${process.env.TMPDIR || "/tmp"}/chuck-e2e-${process.pid}.png`;
+  const file = `${process.env.TMPDIR || "/tmp"}/cards-e2e-${process.pid}.png`;
   fs.writeFileSync(file, png);
   try {
     await open();

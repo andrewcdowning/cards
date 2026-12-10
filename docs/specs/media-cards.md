@@ -88,7 +88,7 @@ Type is detected from the first bytes (magic numbers) and must be on the allowli
   Uses the native `<audio>` element underneath, styled to match the themes; keyboard: space toggles, arrows seek.
 - **Recorder:** record button, then a running timer and a level meter, then stop. The take can be played back, discarded or
   attached. Records with `MediaRecorder` in whatever format the browser supports (`isTypeSupported`), storing the real type.
-  Microphone access needs a secure origin: localhost counts; hosted Chuck must be HTTPS.
+  Microphone access needs a secure origin: localhost counts; hosted Cards must be HTTPS.
 - **Alt text and captions:** each image can have alt text; the card's own text is the caption.
 
 ## Serving

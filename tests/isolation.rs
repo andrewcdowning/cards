@@ -5,8 +5,8 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use chuck::auth::{sanitize_name, Authenticator, Identity};
-use chuck::{api, blob::FsBlobStore};
+use cards::auth::{sanitize_name, Authenticator, Identity};
+use cards::{api, blob::FsBlobStore};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -36,7 +36,7 @@ struct App {
 }
 
 fn app(name: &str, backend: &str) -> App {
-    let media = std::env::temp_dir().join(format!("chuck-isolation-{name}-{backend}-{}", std::process::id()));
+    let media = std::env::temp_dir().join(format!("cards-isolation-{name}-{backend}-{}", std::process::id()));
     std::fs::remove_dir_all(&media).ok();
     let state = api::AppState::new(common::store(backend), Arc::new(HeaderUser), Arc::new(FsBlobStore::open(&media).unwrap())).with_admins(["root"]);
     App { router: api::router(state), media }
@@ -197,7 +197,7 @@ async fn attack(a: &App, user: &str, f: &Fixture) {
     let r = a.call("GET", "/api/me/export", user, None).await;
     assert_eq!(r.0, StatusCode::OK);
     no_mark(&r, &format!("{user} data export (zip)"));
-    let names: Vec<String> = chuck::zip::read_stored(&r.2).unwrap().into_iter().map(|(n, _)| n).collect();
+    let names: Vec<String> = cards::zip::read_stored(&r.2).unwrap().into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, vec!["README.txt", "notes.json", "notes.md", "rules.json", "suggestion-feedback.json"], "{user}'s export contains other files");
     // feedback only ever lands on the caller's own account
     let (s, _, _) = a.call("POST", "/api/suggest/feedback", user, Some(json!({ "tag": "alicetag", "action": "dismissed", "confidence": 0.9 }))).await;
@@ -217,7 +217,7 @@ async fn alice_is_intact(a: &App, f: &Fixture) {
         assert_eq!(a.call("GET", &format!("/api/media/{id}"), "alice", None).await.0, StatusCode::OK);
     }
     let r = a.call("GET", "/api/me/export", "alice", None).await;
-    let files = chuck::zip::read_stored(&r.2).unwrap();
+    let files = cards::zip::read_stored(&r.2).unwrap();
     let events: Value = serde_json::from_slice(&files.iter().find(|(n, _)| n == "suggestion-feedback.json").unwrap().1).unwrap();
     assert_eq!(events.as_array().unwrap().len(), 1, "other users' feedback must not land on Alice's account");
 }
@@ -311,8 +311,8 @@ async fn my_data_export_and_account_deletion(backend: &str) {
     let r = a.call("GET", "/api/me/export", "alice", None).await;
     assert_eq!(r.0, StatusCode::OK);
     assert_eq!(r.1["content-type"], "application/zip");
-    assert!(r.1["content-disposition"].to_str().unwrap().starts_with("attachment; filename=\"chuck-data-"));
-    let files = chuck::zip::read_stored(&r.2).unwrap();
+    assert!(r.1["content-disposition"].to_str().unwrap().starts_with("attachment; filename=\"cards-data-"));
+    let files = cards::zip::read_stored(&r.2).unwrap();
     let get = |n: &str| files.iter().find(|(name, _)| name == n).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("{n} missing; have {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>()));
     let notes: Value = serde_json::from_slice(&get("notes.json")).unwrap();
     assert_eq!(notes.as_array().unwrap().len(), 3);
@@ -433,7 +433,7 @@ fn every_route_has_an_isolation_test() {
         "/api/admin/users/delete",
         "/api/admin/maintenance/sweep",
     ];
-    let src = include_str!("../crates/chuck-http/src/api.rs");
+    let src = include_str!("../crates/cards-http/src/api.rs");
     let routes: Vec<&str> = src.split(".route(").skip(1).filter_map(|r| r.trim_start().strip_prefix('"')).map(|r| r.split('"').next().unwrap()).collect();
     assert!(routes.len() >= COVERED.len() - 2, "found only {} routes, is the router still in src/api.rs?", routes.len());
     for r in &routes {
